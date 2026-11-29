@@ -3,7 +3,6 @@
 
   const STORAGE_KEY = "event-tracker:v1";
   const CORRUPT_KEY_PREFIX = STORAGE_KEY + ":corrupt-";
-  const DATA_VERSION = 2;
   const ALL = "all";
   const STATUS_LABEL = { in_progress: "진행 중", done: "완료" };
   const SYNC_URL = "https://event-tracker-sync.uhyun6907.workers.dev/data";
@@ -11,18 +10,9 @@
   const SYNC_REV_STORAGE = "event-tracker:sync-rev";
   const SYNC_DIRTY_STORAGE = "event-tracker:sync-dirty";
 
-  const $ = (sel, root = document) => root.querySelector(sel);
+  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync } = window.TrackerModel;
 
-  function uid() {
-    if (window.crypto && typeof window.crypto.randomUUID === "function") {
-      return window.crypto.randomUUID();
-    }
-    const bytes = new Uint8Array(16);
-    (window.crypto || {}).getRandomValues
-      ? window.crypto.getRandomValues(bytes)
-      : bytes.forEach((_, i) => (bytes[i] = Math.floor(Math.random() * 256)));
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
+  const $ = (sel, root = document) => root.querySelector(sel);
 
   function esc(value) {
     return String(value == null ? "" : value)
@@ -79,13 +69,11 @@
   }
 
   function step(title, reward, timing, memo, url, done) {
-    return { id: uid(), title, reward, timing, memo, url, done: !!done };
+    return { title, reward, timing, memo, url, done };
   }
 
   function seedState() {
-    return {
-      version: DATA_VERSION,
-      updatedAt: 0,
+    return normalizeState({
       events: [
         {
           id: uid(),
@@ -167,57 +155,21 @@
           steps: [step("매수 체결", "쿠폰 금액", "영업일 1일 이내 예수금 입금", "", "", true)],
         },
       ],
-    };
+    });
   }
 
-  function str(v) {
-    return typeof v === "string" ? v : v == null ? "" : String(v);
-  }
-
-  function stepStatus(ev) {
-    return ev.steps.length && ev.steps.every((s) => s.done) ? "done" : "in_progress";
-  }
-
-  function statusOf(ev) {
-    return ev.manualStatus || stepStatus(ev);
-  }
-
-  function setManualStatus(ev, status) {
-    ev.manualStatus = status !== stepStatus(ev) ? status : null;
+  function touch(item) {
+    item.updatedAt = Date.now();
   }
 
   function changeSteps(ev, steps) {
     ev.steps = steps;
     ev.manualStatus = null;
+    touch(ev);
   }
 
-  function normalizeState(raw) {
-    if (!raw || typeof raw !== "object" || !Array.isArray(raw.events)) return null;
-    const events = raw.events
-      .filter((e) => e && typeof e === "object")
-      .map((e) => {
-        const ev = {
-          id: str(e.id) || uid(),
-          name: str(e.name).trim() || "이름 없는 이벤트",
-          sourceUrl: str(e.sourceUrl),
-          manualStatus: null,
-          steps: (Array.isArray(e.steps) ? e.steps : [])
-            .filter((s) => s && typeof s === "object")
-            .map((s) => ({
-              id: str(s.id) || uid(),
-              title: str(s.title).trim() || "제목 없음",
-              reward: str(s.reward),
-              timing: str(s.timing),
-              memo: str(s.memo),
-              url: str(s.url),
-              done: !!s.done,
-            })),
-        };
-        const savedStatus = "manualStatus" in e ? e.manualStatus : e.status;
-        if (savedStatus === "done" || savedStatus === "in_progress") setManualStatus(ev, savedStatus);
-        return ev;
-      });
-    return { version: DATA_VERSION, updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0, events };
+  function tombstone(id) {
+    state.tombstones[id] = Date.now();
   }
 
   function parseState(json) {
@@ -247,7 +199,7 @@
     try {
       saved = localStorage.getItem(STORAGE_KEY);
     } catch (e) {
-      return { state: { version: DATA_VERSION, updatedAt: 0, events: [] }, problem: { kind: "unavailable" } };
+      return { state: emptyState(), problem: { kind: "unavailable" } };
     }
     if (saved == null) {
       const seeded = seedState();
@@ -256,7 +208,7 @@
     }
     const parsed = parseState(saved);
     if (parsed) return { state: parsed, problem: null };
-    return { state: { version: DATA_VERSION, updatedAt: 0, events: [] }, problem: { kind: "corrupt", backupKey: backUpCorrupt(saved) } };
+    return { state: emptyState(), problem: { kind: "corrupt", backupKey: backUpCorrupt(saved) } };
   }
 
   let saveFailedNotified = false;
@@ -519,6 +471,16 @@
         </div>
       </section>
 
+      ${
+        status === "done"
+          ? `<section class="finish-banner" aria-labelledby="finishTitle">
+        <p class="finish-title" id="finishTitle">완료된 이벤트예요</p>
+        <p class="finish-text">마지막 리워드까지 받았다면 확인하고 이벤트를 삭제하세요.</p>
+        <button type="button" class="btn btn-primary btn-block" data-action="finish-event" data-focus="finish-event">${ICONS.check}<span>마지막 리워드 확인 · 이벤트 삭제</span></button>
+      </section>`
+          : ""
+      }
+
       <p class="section-title">단계 ${sum.total}개</p>
       ${steps}
 
@@ -692,12 +654,13 @@
         ev.name = fields.title;
         ev.sourceUrl = fields.url;
         setManualStatus(ev, status);
+        touch(ev);
       }
       closeDialog(eventDialog);
       commit();
       toast("이벤트를 수정했어요");
     } else {
-      const ev = { id: uid(), name: fields.title, sourceUrl: fields.url, manualStatus: null, steps: [] };
+      const ev = { id: uid(), name: fields.title, sourceUrl: fields.url, manualStatus: null, steps: [], updatedAt: Date.now() };
       setManualStatus(ev, status);
       state.events.push(ev);
       saveLocalChange();
@@ -750,10 +713,10 @@
     };
     if (editingStep.stepId) {
       const s = ev.steps.find((x) => x.id === editingStep.stepId);
-      if (s) Object.assign(s, data);
+      if (s) Object.assign(s, data, { updatedAt: Date.now() });
       toast("단계를 수정했어요");
     } else {
-      changeSteps(ev, ev.steps.concat(Object.assign({ id: uid(), done: false }, data)));
+      changeSteps(ev, ev.steps.concat(Object.assign({ id: uid() }, data, { done: false, updatedAt: Date.now() })));
       toast("단계를 추가했어요");
     }
     closeDialog(stepDialog);
@@ -804,6 +767,7 @@
         run: async () => {
           const ok = await confirmAction("단계를 삭제할까요?", `"${s.title}"\n삭제하면 되돌릴 수 없어요.`);
           if (!ok) return;
+          tombstone(s.id);
           changeSteps(ev, ev.steps.filter((x) => x.id !== s.id));
           commit();
           toast("단계를 삭제했어요");
@@ -817,6 +781,7 @@
     if (to < 0 || to >= ev.steps.length) return;
     const [item] = ev.steps.splice(idx, 1);
     ev.steps.splice(to, 0, item);
+    touch(ev);
     commit();
   }
 
@@ -860,12 +825,15 @@
     }
     const ok = await confirmAction(
       "백업을 불러올까요?",
-      `이벤트 ${next.events.length}개를 불러옵니다.\n현재 데이터는 모두 대체돼요.`,
+      `이벤트 ${next.events.length}개를 불러옵니다.\n현재 데이터는 모두 대체돼요.${
+        readSyncKey() ? "\n동기화 중이라 서버에만 있는 이벤트는 다시 합쳐져요." : ""
+      }`,
       "불러오기"
     );
     if (!ok) return;
     state = next;
     syncBlocked = false;
+    localStorage.removeItem(SYNC_REV_STORAGE);
     saveLocalChange();
     select(ALL);
     toast("백업을 불러왔어요");
@@ -927,10 +895,19 @@
               `"${ev.name}"과(와) 단계 ${ev.steps.length}개가 모두 삭제돼요.\n되돌릴 수 없어요.`
             )
           ) {
-            state.events = state.events.filter((x) => x.id !== ev.id);
-            saveLocalChange();
-            select(ALL);
-            toast("이벤트를 삭제했어요");
+            deleteEvent(ev, "이벤트를 삭제했어요");
+          }
+          break;
+        case "finish-event":
+          if (!ev) break;
+          if (
+            await confirmAction(
+              "마지막 리워드를 받았나요?",
+              `"${ev.name}"의 리워드를 모두 확인했다면 이벤트를 삭제해요.\n다른 기기에서도 함께 삭제되고, 되돌릴 수 없어요.`,
+              "확인하고 삭제"
+            )
+          ) {
+            deleteEvent(ev, "리워드 확인 완료 · 이벤트를 삭제했어요");
           }
           break;
       }
@@ -944,6 +921,14 @@
     }
   });
 
+  function deleteEvent(ev, message) {
+    tombstone(ev.id);
+    state.events = state.events.filter((x) => x.id !== ev.id);
+    saveLocalChange();
+    select(ALL);
+    toast(message);
+  }
+
   mainEl.addEventListener("change", (e) => {
     const ev = selectedEvent();
     if (!ev) return;
@@ -953,7 +938,9 @@
       const before = statusOf(ev);
       changeSteps(
         ev,
-        ev.steps.map((s) => (s.id === toggle.dataset.toggle ? Object.assign({}, s, { done: toggle.checked }) : s))
+        ev.steps.map((s) =>
+          s.id === toggle.dataset.toggle ? Object.assign({}, s, { done: toggle.checked, updatedAt: Date.now() }) : s
+        )
       );
       commit();
       const after = statusOf(ev);
@@ -963,6 +950,7 @@
 
     if (e.target.matches("[data-status]")) {
       setManualStatus(ev, e.target.value === "done" ? "done" : "in_progress");
+      touch(ev);
       commit();
     }
   });
@@ -1033,48 +1021,6 @@
     sync();
   }
 
-  function mergeStates(server, local) {
-    const events = server.events;
-    matchItems(events, local.events, (e) => e.name).forEach((target, source) => {
-      if (!target) return events.push(source);
-      matchItems(target.steps, source.steps, (s) => s.title).forEach((targetStep, sourceStep) => {
-        if (!targetStep) return target.steps.push(sourceStep);
-        targetStep.done = targetStep.done || sourceStep.done;
-      });
-      if (stepStatus(target) === "done") target.manualStatus = null;
-    });
-    return { version: DATA_VERSION, updatedAt: Date.now(), events };
-  }
-
-  function matchItems(targets, sources, nameOf) {
-    const claimed = new Set();
-    const pairs = new Map(sources.map((source) => [source, null]));
-    const claim = (source, target) => {
-      pairs.set(source, target);
-      claimed.add(target);
-    };
-    sources.forEach((source) => {
-      const target = targets.find((t) => t.id === source.id && !claimed.has(t));
-      if (target) claim(source, target);
-    });
-    sources.forEach((source) => {
-      if (pairs.get(source)) return;
-      const target = targets.find((t) => nameOf(t) === nameOf(source) && !claimed.has(t));
-      if (target) claim(source, target);
-    });
-    return pairs;
-  }
-
-  function planSync(server, syncedRev, dirty) {
-    if (!server.state) {
-      return { push: state.updatedAt ? state : Object.assign({}, state, { updatedAt: Date.now() }), ifMatch: 0 };
-    }
-    if (syncedRev == null) return { push: mergeStates(server.state, state), ifMatch: server.rev };
-    if (server.rev === syncedRev) return dirty ? { push: state, ifMatch: server.rev } : {};
-    if (dirty && state.updatedAt > server.state.updatedAt) return { push: state, ifMatch: server.rev };
-    return { adopt: server.state, rev: server.rev };
-  }
-
   class SyncError extends Error {
     constructor(phase) {
       super(phase);
@@ -1114,7 +1060,7 @@
   async function reconcile(key) {
     let server = parseServerData(await request(key, "GET"));
     for (let attempt = 0; ; attempt++) {
-      const plan = planSync(server, readSyncRev(), isDirty());
+      const plan = planSync(server, state, readSyncRev(), isDirty(), Date.now());
       const next = plan.adopt || plan.push;
       if (!next) return "synced";
       if (next !== state) {

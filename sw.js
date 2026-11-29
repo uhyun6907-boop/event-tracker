@@ -1,9 +1,10 @@
-const CACHE_NAME = "event-tracker";
+const CACHE_NAME = "event-tracker-v2";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
+  "./model.js",
   "./app.js",
   "./manifest.json",
   "./icon-192.png",
@@ -27,7 +28,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("event-tracker-"))
+            .filter((key) => (key === "event-tracker" || key.startsWith("event-tracker-")) && key !== CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )

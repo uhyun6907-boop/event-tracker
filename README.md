@@ -27,12 +27,18 @@ Data lives in `localStorage` on the device. With sync turned on, it is also sent
 - 서버로 보내는 것: 이벤트·단계 전체 데이터(JSON)와 마지막 수정 시각(`updatedAt`). 요청에는 `Authorization: Bearer <키>` 헤더가 붙습니다.
 - 언제 맞추나: 앱을 열 때, 변경 후 약 0.8초 뒤, 앱으로 돌아오거나 다시 온라인이 될 때, 화면이 켜져 있으면 30초마다.
 - **오프라인:** 변경은 기기에 바로 저장되고 `event-tracker:sync-dirty` 표시가 남습니다. 다시 연결되면 올립니다(앱을 다시 열어도 유지).
-- **충돌:** 다른 기기가 먼저 바꿨는데 이 기기에도 올리지 않은 변경이 있으면, 마지막 수정 시각이 더 늦은 쪽 전체를 씁니다(같으면 서버). 마지막으로 맞춘 서버 버전은 `event-tracker:sync-rev`에 기억합니다.
-- **처음 맞출 때**(이 기기에서 그 키로 처음 동기화할 때)는 덮어쓰지 않고 합칩니다. 이름이 같은 이벤트, 제목이 같은 단계를 같은 것으로 보고, 어느 한쪽에서라도 체크한 단계는 체크된 채로 남기며, 한쪽에만 있는 이벤트·단계는 뒤에 붙입니다.
+- **합치기(merge):** 서버가 마지막으로 맞춘 버전(`event-tracker:sync-rev`)에서 바뀌었으면, 문서 전체를 덮어쓰지 않고 항목 단위로 합칩니다. 처음 맞출 때와 백업을 가져온 뒤에도 같습니다.
+  - 이벤트는 id → 이름, 단계는 id → 제목으로 같은 것을 찾습니다. **한쪽에만 있는 이벤트·단계는 절대 버리지 않고** 뒤에 붙입니다. 없는 것은 삭제가 아닙니다.
+  - 어느 한쪽에서라도 체크한 단계는 체크된 채로 남습니다(OR).
+  - 이름·메모 같은 다른 값이 다르면, 항목별 `updatedAt`이 더 늦은 쪽 값을 씁니다(같으면 서버).
+  - 합친 결과가 서버와 같으면 서버 것을 받고, 다르면 `If-Match`로 올립니다.
+  - 서버가 마지막으로 맞춘 버전 그대로이면(다른 기기가 안 바꿨으면) 이 기기 것을 그대로 올립니다. 그래서 이 기기에서 체크를 해제한 것은 유지됩니다.
+- **삭제(tombstone):** 이벤트·단계를 지우면 그 id와 시각을 `tombstones`(`{ "<id>": <ms> }`)에 남기고 목록에서 뺍니다. 이 기록도 함께 동기화되므로, 다른 기기에 남아 있던 같은 항목은 되살아나지 않고 지워집니다. 새로 만든 항목은 id가 달라서 영향을 받지 않습니다.
+- **완료된 이벤트 정리:** 모든 단계가 완료(또는 상태가 완료)인 이벤트 화면에 **마지막 리워드 확인 · 이벤트 삭제** 버튼이 나옵니다. 확인을 누를 때만 삭제(tombstone)되고, 자동으로 지우지는 않습니다.
 - 상단 제목 아래에 상태(동기화됨 · 방금 / 동기화 중… / 오프라인 / 키 필요 / 키 오류 / 동기화 실패)가 보입니다. 누르면 메뉴나 키 입력 창이 열립니다.
 - **⋯ 메뉴 → 동기화 끄기**는 키와 동기화 기록만 지우고 기기의 데이터는 그대로 둡니다.
 
-Devices that share the same sync key stay in sync. Enter the key via `#key=<key>` in the URL (it is removed from the address bar right away) or **⋯ → 동기화 키 입력**. The key is stored only in this device's localStorage and is never committed to the repo. Edits are saved locally first and pushed when online; on the first sync with a key, local and server data are merged so no checked step is lost.
+Devices that share the same sync key stay in sync. Enter the key via `#key=<key>` in the URL (it is removed from the address bar right away) or **⋯ → 동기화 키 입력**. The key is stored only in this device's localStorage and is never committed to the repo. Edits are saved locally first and pushed when online. When the server has moved on, local and server data are merged item by item (union by id/name, `done` OR-ed, newer per-item `updatedAt` wins other fields) instead of last-write-wins on the whole document, so an event that exists on only one side is never dropped. Deletes are recorded as tombstones (`tombstones: { id: ms }`) that sync to other devices.
 
 ## 홈 화면에 설치 / Install
 
@@ -56,11 +62,19 @@ python3 -m http.server 8000   # http://localhost:8000
 | --- | --- |
 | `index.html` | 앱 셸, 다이얼로그 |
 | `styles.css` | 스타일 (다크 테마, safe-area 대응) |
+| `model.js` | 데이터 모델: 정규화, 합치기(merge), tombstone, 동기화 판단(`planSync`) |
 | `app.js` | 상태 관리, 렌더링, localStorage, 동기화 |
 | `sw.js` | 서비스 워커 (앱 셸 프리캐시, network-first + 오프라인 캐시) |
 | `manifest.json` | 웹 앱 매니페스트 |
 
-서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다. 그래서 앱 파일을 고친 뒤 버전 상수를 올릴 필요가 없습니다.
-The service worker is network-first: online loads always revalidate with the server, and the cache is only an offline fallback. No version constant to bump.
+서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다.
+캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v2`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
+**폰에서 새 버전 받기:** 온라인에서 앱을 열면 새 서비스 워커가 설치되고 화면이 한 번 자동으로 새로고침됩니다. 안 바뀌었으면 앱을 완전히 닫았다가 다시 여세요.
+
+The service worker is network-first; the cache is only an offline fallback. `CACHE_NAME` is versioned and old caches (including the unversioned `event-tracker`) are removed on activate. Open the app online once (it reloads itself when the new worker takes over), or close and reopen it.
+
+```bash
+node --test test/*.test.js   # model.js: merge, tombstone, planSync
+```
 
 모든 경로가 상대 경로(`./`)라서 GitHub Pages 하위 경로(`/event-tracker/`)에서도 그대로 동작합니다.
