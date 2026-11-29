@@ -425,12 +425,12 @@
     return `
       <li class="step${s.done ? " is-done" : ""}">
         <label class="check">
-          <input type="checkbox" ${s.done ? "checked" : ""} data-toggle="${esc(s.id)}" data-focus="chk:${esc(s.id)}" aria-labelledby="${titleId}" aria-describedby="${titleId}-n">
+          <input type="checkbox" id="${titleId}-c" ${s.done ? "checked" : ""} data-toggle="${esc(s.id)}" data-focus="chk:${esc(s.id)}" aria-labelledby="${titleId}" aria-describedby="${titleId}-n">
           <span class="check-box">${ICONS.check}</span>
           <span class="visually-hidden" id="${titleId}-n">${index + 1}번째 단계 완료 표시</span>
         </label>
         <div class="step-body">
-          <p class="step-title" id="${titleId}">${esc(s.title)}</p>
+          <label class="step-title" id="${titleId}" for="${titleId}-c">${esc(s.title)}</label>
           ${meta.length ? `<div class="step-meta">${meta.join("")}</div>` : ""}
           ${s.memo.trim() ? `<div class="step-memo">${esc(s.memo)}</div>` : ""}
           ${
@@ -941,6 +941,7 @@
     const toggle = e.target.closest("[data-toggle]");
     if (toggle) {
       const before = statusOf(ev);
+      const topBefore = toggle.getBoundingClientRect().top;
       changeSteps(
         ev,
         ev.steps.map((s) =>
@@ -948,6 +949,8 @@
         )
       );
       commit();
+      const ticked = mainEl.querySelector(`[data-toggle="${CSS.escape(toggle.dataset.toggle)}"]`);
+      window.scrollBy(0, ticked.getBoundingClientRect().top - topBefore);
       const after = statusOf(ev);
       if (before !== after) toast(after === "done" ? "모든 단계 완료! 🎉" : "진행 중으로 변경했어요");
       return;
