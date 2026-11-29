@@ -20,10 +20,17 @@
 <body>
   <header class="app-header">
     <div class="header-row">
-      <h1 class="app-title">
-        <img src="./icon-192.png" alt="" width="28" height="28" class="app-logo">
-        이벤트 트래커
-      </h1>
+      <div class="brand">
+        <h1 class="app-title">
+          <img src="./icon-192.png" alt="" width="28" height="28" class="app-logo">
+          이벤트 트래커
+        </h1>
+        <button type="button" class="sync-status" id="syncBtn" data-status="syncing" aria-haspopup="dialog">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span class="visually-hidden">동기화 상태:</span>
+          <span><span id="syncLabel" aria-live="polite"></span><span id="syncTime"></span></span>
+        </button>
+      </div>
       <div class="header-actions">
         <button type="button" class="icon-btn" id="menuBtn" aria-label="더보기 메뉴" aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -112,6 +119,24 @@
       <div class="action-list" id="actionList"></div>
       <button type="button" class="btn btn-ghost btn-block" data-close>닫기</button>
     </div>
+  </dialog>
+
+  <!-- 동기화 키 -->
+  <dialog class="sheet" id="syncKeyDialog" aria-labelledby="syncKeyDialogTitle">
+    <form method="dialog" class="sheet-form" id="syncKeyForm" novalidate>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <h2 class="sheet-title" id="syncKeyDialogTitle">동기화 키 입력</h2>
+      <div class="field">
+        <label for="syncKey">동기화 키 <span class="req" aria-hidden="true">*</span></label>
+        <input id="syncKey" name="key" type="text" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="받은 키나 링크를 붙여 넣어 주세요" aria-describedby="syncKeyHint syncKeyErr">
+        <p class="field-hint" id="syncKeyHint">같은 키를 넣은 기기끼리 데이터를 맞춰요. 키는 이 기기에만 저장돼요.</p>
+        <p class="field-error" id="syncKeyErr" role="alert"></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close>취소</button>
+        <button type="submit" class="btn btn-primary" value="save">저장</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- 확인 -->

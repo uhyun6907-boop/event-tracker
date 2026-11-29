@@ -102,6 +102,32 @@ a { color: var(--accent-text); }
 
 .app-logo { border-radius: 8px; }
 
+.brand { display: grid; min-width: 0; }
+.brand .app-title { line-height: 1.25; }
+
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  min-height: 24px;
+  margin: 0 0 -2px 38px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
+.sync-status[data-status="synced"] .sync-dot { background: var(--done); }
+.sync-status[data-status="syncing"] .sync-dot { background: var(--accent-text); animation: sync-pulse 0.9s ease-in-out infinite alternate; }
+.sync-status[data-status="off"] .sync-dot { background: var(--warn); }
+.sync-status[data-status="auth"], .sync-status[data-status="failed"] { color: var(--danger); }
+.sync-status[data-status="auth"] .sync-dot, .sync-status[data-status="failed"] .sync-dot { background: var(--danger); }
+@keyframes sync-pulse { from { opacity: 1; } to { opacity: 0.3; } }
+
 .header-actions { display: flex; align-items: center; gap: 6px; }
 
 .tabs {
@@ -462,6 +488,7 @@ dialog::backdrop { background: rgba(2, 8, 10, 0.62); -webkit-backdrop-filter: bl
 .field input::placeholder, .field textarea::placeholder { color: var(--text-3); }
 .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .field.has-error input { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.field-hint { margin: 6px 2px 0; font-size: 13px; color: var(--text-3); }
 .field-error { margin: 6px 2px 0; font-size: 13px; color: var(--danger); min-height: 0; }
 .field-error:empty { display: none; }
 

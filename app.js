@@ -1,4 +1,3 @@
-/* 이벤트 트래커 — vanilla JS, localStorage only */
 (function () {
   "use strict";
 
@@ -7,6 +6,10 @@
   const DATA_VERSION = 2;
   const ALL = "all";
   const STATUS_LABEL = { in_progress: "진행 중", done: "완료" };
+  const SYNC_URL = "https://event-tracker-sync.uhyun6907.workers.dev/data";
+  const SYNC_KEY_STORAGE = "event-tracker:sync-key";
+  const SYNC_REV_STORAGE = "event-tracker:sync-rev";
+  const SYNC_DIRTY_STORAGE = "event-tracker:sync-dirty";
 
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -82,6 +85,7 @@
   function seedState() {
     return {
       version: DATA_VERSION,
+      updatedAt: 0,
       events: [
         {
           id: uid(),
@@ -213,7 +217,7 @@
         if (savedStatus === "done" || savedStatus === "in_progress") setManualStatus(ev, savedStatus);
         return ev;
       });
-    return { version: DATA_VERSION, events };
+    return { version: DATA_VERSION, updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0, events };
   }
 
   function parseState(json) {
@@ -243,7 +247,7 @@
     try {
       saved = localStorage.getItem(STORAGE_KEY);
     } catch (e) {
-      return { state: { version: DATA_VERSION, events: [] }, problem: { kind: "unavailable" } };
+      return { state: { version: DATA_VERSION, updatedAt: 0, events: [] }, problem: { kind: "unavailable" } };
     }
     if (saved == null) {
       const seeded = seedState();
@@ -252,7 +256,7 @@
     }
     const parsed = parseState(saved);
     if (parsed) return { state: parsed, problem: null };
-    return { state: { version: DATA_VERSION, events: [] }, problem: { kind: "corrupt", backupKey: backUpCorrupt(saved) } };
+    return { state: { version: DATA_VERSION, updatedAt: 0, events: [] }, problem: { kind: "corrupt", backupKey: backUpCorrupt(saved) } };
   }
 
   let saveFailedNotified = false;
@@ -271,8 +275,19 @@
   const loaded = load();
   let state = loaded.state;
 
-  function commit() {
+  let localChangeCount = 0;
+
+  function saveLocalChange() {
+    state.updatedAt = Date.now();
     persist(state);
+    localChangeCount++;
+    if (!readSyncKey()) return;
+    setDirty(true);
+    scheduleSync(800);
+  }
+
+  function commit() {
+    saveLocalChange();
     render();
   }
 
@@ -328,6 +343,10 @@
     download:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
     upload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg>',
+    sync: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg>',
+    key: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
+    cloudOff:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M9 6.3A6 6 0 0 1 17.7 10H18a4 4 0 0 1 2.4 7.2M17 19H7a5 5 0 0 1-1.7-9.7"/></svg>',
   };
 
   function statusBadge(status) {
@@ -539,6 +558,8 @@
   }
 
   window.addEventListener("hashchange", () => {
+    const key = takeKeyFromHash();
+    if (key) useSyncKey(key);
     render();
     window.scrollTo(0, 0);
   });
@@ -679,7 +700,7 @@
       const ev = { id: uid(), name: fields.title, sourceUrl: fields.url, manualStatus: null, steps: [] };
       setManualStatus(ev, status);
       state.events.push(ev);
-      persist(state);
+      saveLocalChange();
       closeDialog(eventDialog);
       select(ev.id);
       toast("이벤트를 추가했어요");
@@ -844,19 +865,26 @@
     );
     if (!ok) return;
     state = next;
-    persist(state);
+    syncBlocked = false;
+    saveLocalChange();
     select(ALL);
     toast("백업을 불러왔어요");
   });
 
   $("#addEventBtn").addEventListener("click", () => openEventForm(null));
 
-  $("#menuBtn").addEventListener("click", () => {
-    openActions("데이터 관리", [
+  function openDataMenu() {
+    const hasKey = !!readSyncKey();
+    openActions(`데이터 관리 · ${syncStatusText()}`, [
+      { label: "지금 동기화", icon: ICONS.sync, disabled: !hasKey || syncBlocked, run: sync },
+      { label: "동기화 키 입력", icon: ICONS.key, disabled: !storageReadable, run: openSyncKeyForm },
+      { label: "동기화 끄기", icon: ICONS.cloudOff, disabled: !hasKey, run: turnOffSync },
       { label: "백업 내보내기 (JSON)", icon: ICONS.download, run: exportBackup },
       { label: "백업 가져오기", icon: ICONS.upload, run: () => importInput.click() },
     ]);
-  });
+  }
+
+  $("#menuBtn").addEventListener("click", openDataMenu);
 
   // Keyboard navigation for tabs (arrow keys)
   tabsEl.addEventListener("keydown", (e) => {
@@ -900,7 +928,7 @@
             )
           ) {
             state.events = state.events.filter((x) => x.id !== ev.id);
-            persist(state);
+            saveLocalChange();
             select(ALL);
             toast("이벤트를 삭제했어요");
           }
@@ -955,8 +983,341 @@
     if (restore) importInput.click();
   }
 
+  const storageReadable = !(loaded.problem && loaded.problem.kind === "unavailable");
+  let syncBlocked = !!loaded.problem;
+  if (loaded.problem && loaded.problem.kind === "corrupt") localStorage.removeItem(SYNC_REV_STORAGE);
+
+  function readSyncKey() {
+    return storageReadable ? localStorage.getItem(SYNC_KEY_STORAGE) : null;
+  }
+
+  function readSyncRev() {
+    const raw = localStorage.getItem(SYNC_REV_STORAGE);
+    const rev = raw == null ? NaN : Number(raw);
+    return Number.isFinite(rev) ? rev : null;
+  }
+
+  function isDirty() {
+    return localStorage.getItem(SYNC_DIRTY_STORAGE) === "1";
+  }
+
+  function setDirty(dirty) {
+    if (dirty) localStorage.setItem(SYNC_DIRTY_STORAGE, "1");
+    else localStorage.removeItem(SYNC_DIRTY_STORAGE);
+  }
+
+  function cleanSyncKey(text) {
+    const m = String(text).match(/key=([^&]*)/);
+    const raw = m ? m[1] : String(text);
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch (e) {}
+    return decoded.trim().replace(/[^A-Za-z0-9_-]/g, "");
+  }
+
+  function takeKeyFromHash() {
+    const hash = location.hash.replace(/^#/, "");
+    const m = hash.match(/(^|[&?/;])key=([^&]*)/);
+    if (!m) return null;
+    const rest = (hash.slice(0, m.index) + hash.slice(m.index + m[0].length)).replace(/^[&?/;]+|[&?/;]+$/g, "");
+    history.replaceState(null, "", rest ? "#" + rest : location.pathname + location.search);
+    return storageReadable ? cleanSyncKey(m[2]) || null : null;
+  }
+
+  function useSyncKey(key) {
+    localStorage.setItem(SYNC_KEY_STORAGE, key);
+    localStorage.removeItem(SYNC_REV_STORAGE);
+    setSyncPhase("syncing");
+    toast("동기화 키를 저장했어요");
+    sync();
+  }
+
+  function mergeStates(server, local) {
+    const events = server.events;
+    matchItems(events, local.events, (e) => e.name).forEach((target, source) => {
+      if (!target) return events.push(source);
+      matchItems(target.steps, source.steps, (s) => s.title).forEach((targetStep, sourceStep) => {
+        if (!targetStep) return target.steps.push(sourceStep);
+        targetStep.done = targetStep.done || sourceStep.done;
+      });
+      if (stepStatus(target) === "done") target.manualStatus = null;
+    });
+    return { version: DATA_VERSION, updatedAt: Date.now(), events };
+  }
+
+  function matchItems(targets, sources, nameOf) {
+    const claimed = new Set();
+    const pairs = new Map(sources.map((source) => [source, null]));
+    const claim = (source, target) => {
+      pairs.set(source, target);
+      claimed.add(target);
+    };
+    sources.forEach((source) => {
+      const target = targets.find((t) => t.id === source.id && !claimed.has(t));
+      if (target) claim(source, target);
+    });
+    sources.forEach((source) => {
+      if (pairs.get(source)) return;
+      const target = targets.find((t) => nameOf(t) === nameOf(source) && !claimed.has(t));
+      if (target) claim(source, target);
+    });
+    return pairs;
+  }
+
+  function planSync(server, syncedRev, dirty) {
+    if (!server.state) {
+      return { push: state.updatedAt ? state : Object.assign({}, state, { updatedAt: Date.now() }), ifMatch: 0 };
+    }
+    if (syncedRev == null) return { push: mergeStates(server.state, state), ifMatch: server.rev };
+    if (server.rev === syncedRev) return dirty ? { push: state, ifMatch: server.rev } : {};
+    if (dirty && state.updatedAt > server.state.updatedAt) return { push: state, ifMatch: server.rev };
+    return { adopt: server.state, rev: server.rev };
+  }
+
+  class SyncError extends Error {
+    constructor(phase) {
+      super(phase);
+      this.phase = phase;
+    }
+  }
+
+  function parseServerData(body) {
+    if (!body || !Number.isFinite(body.rev)) throw new SyncError("failed");
+    if (body.state == null) return { rev: body.rev, state: null };
+    const remote = normalizeState(body.state);
+    if (!remote) throw new SyncError("failed");
+    return { rev: body.rev, state: remote };
+  }
+
+  async function request(key, method, extra = {}) {
+    let res;
+    try {
+      res = await fetch(SYNC_URL, {
+        method,
+        cache: "no-store",
+        headers: Object.assign({ Authorization: "Bearer " + key }, extra.headers),
+        body: extra.body,
+      });
+    } catch (e) {
+      throw new SyncError("offline");
+    }
+    if (readSyncKey() !== key) throw new SyncError("syncing");
+    if (res.status === 401) throw new SyncError("auth");
+    if (!res.ok && res.status !== 409) throw new SyncError("failed");
+    const body = await res.json().catch(() => {
+      throw new SyncError("failed");
+    });
+    return res.status === 409 ? { conflict: parseServerData(body) } : body;
+  }
+
+  async function reconcile(key) {
+    let server = parseServerData(await request(key, "GET"));
+    for (let attempt = 0; ; attempt++) {
+      const plan = planSync(server, readSyncRev(), isDirty());
+      const next = plan.adopt || plan.push;
+      if (!next) return "synced";
+      if (next !== state) {
+        if (document.querySelector("dialog[open]")) {
+          syncWaitsForDialog = true;
+          return "syncing";
+        }
+        applyState(next);
+      }
+      if (plan.adopt) {
+        localStorage.setItem(SYNC_REV_STORAGE, String(plan.rev));
+        setDirty(false);
+        return "synced";
+      }
+      const changesBefore = localChangeCount;
+      const result = await request(key, "PUT", {
+        headers: { "Content-Type": "application/json", "If-Match": String(plan.ifMatch) },
+        body: JSON.stringify(plan.push),
+      });
+      if (result.conflict) {
+        if (attempt > 0) return "failed";
+        server = result.conflict;
+        continue;
+      }
+      if (!Number.isFinite(result.rev)) return "failed";
+      localStorage.setItem(SYNC_REV_STORAGE, String(result.rev));
+      if (localChangeCount === changesBefore) setDirty(false);
+      return "synced";
+    }
+  }
+
+  function applyState(next) {
+    state = next;
+    persist(state);
+    render();
+  }
+
+  let syncPhase = "syncing";
+  let lastSyncedAt = 0;
+  let syncRun = null;
+  let syncAgain = false;
+  let syncWaitsForDialog = false;
+  let syncTimer = null;
+
+  function sync() {
+    if (syncRun) {
+      syncAgain = true;
+      return syncRun;
+    }
+    syncRun = (async () => {
+      try {
+        do {
+          syncAgain = false;
+          await syncOnce();
+        } while (syncAgain);
+      } finally {
+        syncRun = null;
+      }
+    })();
+    return syncRun;
+  }
+
+  async function syncOnce() {
+    const key = readSyncKey();
+    if (!key || syncBlocked) return renderSyncStatus();
+    const showSyncing = setTimeout(() => setSyncPhase("syncing"), 400);
+    try {
+      setSyncPhase(await reconcile(key));
+    } catch (e) {
+      setSyncPhase(e instanceof SyncError ? e.phase : "failed");
+      if (!(e instanceof SyncError)) throw e;
+    } finally {
+      clearTimeout(showSyncing);
+    }
+  }
+
+  function scheduleSync(delay) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(autoSync, delay);
+  }
+
+  function autoSync() {
+    if (syncPhase !== "auth") sync();
+  }
+
+  document.querySelectorAll("dialog").forEach((dlg) =>
+    dlg.addEventListener("close", () => {
+      if (!syncWaitsForDialog || document.querySelector("dialog[open]")) return;
+      syncWaitsForDialog = false;
+      setTimeout(sync, 300);
+    })
+  );
+
+  const SYNC_LABEL = {
+    off: "키 필요",
+    paused: "동기화 멈춤",
+    syncing: "동기화 중…",
+    synced: "동기화됨",
+    offline: "오프라인",
+    auth: "키 오류",
+    failed: "동기화 실패",
+  };
+
+  function syncStatus() {
+    if (!readSyncKey()) return "off";
+    return syncBlocked ? "paused" : syncPhase;
+  }
+
+  function timeAgo(ms) {
+    const minutes = Math.floor((Date.now() - ms) / 60000);
+    if (minutes < 1) return "방금";
+    if (minutes < 60) return `${minutes}분 전`;
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? `${hours}시간 전` : `${Math.floor(hours / 24)}일 전`;
+  }
+
+  function syncTimeText(status) {
+    return status === "synced" ? " · " + timeAgo(lastSyncedAt) : "";
+  }
+
+  function syncStatusText() {
+    const status = syncStatus();
+    return SYNC_LABEL[status] + syncTimeText(status);
+  }
+
+  const syncBtn = $("#syncBtn");
+  const syncLabel = $("#syncLabel");
+  const syncTime = $("#syncTime");
+
+  function setSyncPhase(phase) {
+    syncPhase = phase;
+    if (phase === "synced") lastSyncedAt = Date.now();
+    renderSyncStatus();
+  }
+
+  function renderSyncStatus() {
+    const status = syncStatus();
+    syncBtn.dataset.status = status;
+    if (syncLabel.textContent !== SYNC_LABEL[status]) syncLabel.textContent = SYNC_LABEL[status];
+    syncTime.textContent = syncTimeText(status);
+  }
+
+  syncBtn.addEventListener("click", () => {
+    const status = syncStatus();
+    if ((status === "off" || status === "auth") && storageReadable) openSyncKeyForm();
+    else openDataMenu();
+  });
+
+  const syncKeyDialog = $("#syncKeyDialog");
+  const syncKeyForm = $("#syncKeyForm");
+
+  function openSyncKeyForm() {
+    syncKeyForm.reset();
+    setFieldError(syncKeyForm.elements.key, $("#syncKeyErr"), "");
+    openDialog(syncKeyDialog);
+    setTimeout(() => syncKeyForm.elements.key.focus(), 50);
+  }
+
+  syncKeyForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = syncKeyForm.elements.key;
+    const key = cleanSyncKey(input.value);
+    setFieldError(input, $("#syncKeyErr"), key ? "" : "동기화 키를 입력해 주세요.");
+    if (!key) {
+      input.focus();
+      return;
+    }
+    closeDialog(syncKeyDialog);
+    useSyncKey(key);
+  });
+
+  clearRequiredErrorOnInput(syncKeyForm.elements.key, $("#syncKeyErr"));
+
+  async function turnOffSync() {
+    const ok = await confirmAction(
+      "동기화를 끌까요?",
+      "이 기기의 데이터는 그대로 남아요.\n다시 켜려면 동기화 키를 입력해 주세요.",
+      "끄기"
+    );
+    if (!ok) return;
+    [SYNC_KEY_STORAGE, SYNC_REV_STORAGE, SYNC_DIRTY_STORAGE].forEach((name) => localStorage.removeItem(name));
+    clearTimeout(syncTimer);
+    renderSyncStatus();
+    toast("동기화를 껐어요");
+  }
+
+  const keyFromHash = takeKeyFromHash();
+
+  window.addEventListener("online", () => scheduleSync(100));
+  window.addEventListener("focus", () => scheduleSync(100));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") scheduleSync(100);
+  });
+  setInterval(() => {
+    renderSyncStatus();
+    if (document.visibilityState === "visible") autoSync();
+  }, 30000);
+
   render();
   if (loaded.problem) reportLoadProblem(loaded.problem);
+  renderSyncStatus();
+  if (keyFromHash) useSyncKey(keyFromHash);
+  else sync();
 
   window.addEventListener("storage", (e) => {
     if (e.key !== STORAGE_KEY || !e.newValue) return;
