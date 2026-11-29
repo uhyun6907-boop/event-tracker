@@ -183,10 +183,8 @@
   }
 
   const api = {
-    DATA_VERSION,
     uid,
     emptyState,
-    stepStatus,
     statusOf,
     setManualStatus,
     normalizeState,

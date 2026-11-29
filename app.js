@@ -282,7 +282,6 @@
 
   const ICONS = {
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-    chevron: '<svg class="card-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
     external:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
     plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -416,7 +415,7 @@
       <div class="card-list">${cards}</div>`;
   }
 
-  function renderStep(ev, s, index) {
+  function renderStep(s, index) {
     const href = safeHref(s.url);
     const titleId = "st-" + s.id;
     const meta = [];
@@ -448,7 +447,7 @@
     const status = statusOf(ev);
     const src = safeHref(ev.sourceUrl);
     const steps = ev.steps.length
-      ? `<ol class="step-list">${ev.steps.map((s, i) => renderStep(ev, s, i)).join("")}</ol>`
+      ? `<ol class="step-list">${ev.steps.map((s, i) => renderStep(s, i)).join("")}</ol>`
       : `<div class="empty empty-sm"><p>아직 단계가 없어요. 첫 단계를 추가해 보세요.</p></div>`;
 
     return `
@@ -526,7 +525,6 @@
     window.scrollTo(0, 0);
   });
 
-  /* ---------- Dialog helpers ---------- */
   function openDialog(dlg) {
     if (typeof dlg.showModal === "function") {
       if (!dlg.open) dlg.showModal();
@@ -548,7 +546,6 @@
     dlg.addEventListener("close", () => {
       if (!document.querySelector("dialog[open]")) document.body.classList.remove("modal-open");
     });
-    // Tap on backdrop closes
     dlg.addEventListener("click", (e) => {
       if (e.target === dlg) closeDialog(dlg);
     });
@@ -581,7 +578,6 @@
     });
   }
 
-  /* ---------- Confirm ---------- */
   const confirmDialog = $("#confirmDialog");
   let confirmResolve = null;
 
@@ -609,7 +605,6 @@
     if (confirmResolve) finishConfirm(false);
   });
 
-  /* ---------- Toast ---------- */
   const toastEl = $("#toast");
   let toastTimer = null;
   function toast(message) {
@@ -725,7 +720,6 @@
 
   clearRequiredErrorOnInput(stepForm.elements.title, $("#stepTitleErr"));
 
-  /* ---------- Action sheet ---------- */
   const actionDialog = $("#actionDialog");
   const actionList = $("#actionList");
   let actionHandlers = [];
@@ -795,9 +789,7 @@
     let file = null;
     try {
       file = new File([blob], filename, { type: "application/json" });
-    } catch (e) {
-      file = null;
-    }
+    } catch (e) {}
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file], title: "이벤트 트래커 백업" }).catch(() => {});
       return;
@@ -854,7 +846,6 @@
 
   $("#menuBtn").addEventListener("click", openDataMenu);
 
-  // Keyboard navigation for tabs (arrow keys)
   tabsEl.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     const tabs = Array.from(tabsEl.querySelectorAll(".tab"));

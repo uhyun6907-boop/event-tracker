@@ -67,7 +67,6 @@ a { color: var(--accent-text); }
   outline-offset: 2px;
 }
 
-/* ---------- Header ---------- */
 .app-header {
   position: sticky;
   top: 0;
@@ -173,7 +172,6 @@ a { color: var(--accent-text); }
 }
 .tab[aria-selected="true"] .tab-dot { background: #032421; }
 
-/* ---------- Buttons ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -221,7 +219,6 @@ a { color: var(--accent-text); }
 .icon-btn:active { background: var(--surface-2); }
 .icon-btn svg { fill: currentColor; }
 
-/* ---------- Main ---------- */
 .main {
   max-width: 720px;
   margin: 0 auto;
@@ -237,7 +234,6 @@ a { color: var(--accent-text); }
   letter-spacing: 0.02em;
 }
 
-/* Summary strip */
 .stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -254,7 +250,6 @@ a { color: var(--accent-text); }
 .stat-value small { font-size: 12px; font-weight: 600; color: var(--text-3); margin-left: 2px; }
 .stat-value.accent { color: var(--accent-text); }
 
-/* Cards */
 .card-list { display: grid; gap: 12px; }
 
 .event-card {
@@ -273,7 +268,6 @@ a { color: var(--accent-text); }
 
 .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .card-name { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.35; }
-.card-chevron { color: var(--text-3); margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2.2; }
 
 .badge {
   display: inline-flex;
@@ -323,7 +317,6 @@ a { color: var(--accent-text); }
 .chip.is-done { background: var(--done-soft); color: var(--done); border-color: transparent; }
 .chip-label { font-size: 12px; color: var(--text-3); font-weight: 600; margin-right: 2px; align-self: center; }
 
-/* ---------- Detail ---------- */
 .detail-head {
   padding: 18px;
   border-radius: var(--radius);
@@ -421,7 +414,6 @@ a { color: var(--accent-text); }
 .danger-zone { margin-top: 28px; display: flex; gap: 8px; }
 .danger-zone .btn { flex: 1; }
 
-/* Empty */
 .empty {
   margin-top: 40px;
   padding: 36px 20px;
@@ -435,7 +427,6 @@ a { color: var(--accent-text); }
 .empty p { margin: 0 0 18px; color: var(--text-2); font-size: 14.5px; }
 .empty-sm { margin-top: 0; padding: 24px 16px; }
 
-/* ---------- Sheets / Dialogs ---------- */
 dialog {
   color: var(--text);
   padding: 0;
@@ -566,7 +557,6 @@ dialog::backdrop { background: rgba(2, 8, 10, 0.62); -webkit-backdrop-filter: bl
 .confirm-msg { margin: 0 0 18px; color: var(--text-2); font-size: 14.5px; white-space: pre-line; }
 .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-/* Toast */
 .toast {
   position: fixed;
   left: 50%;
