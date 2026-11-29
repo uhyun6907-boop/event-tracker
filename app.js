@@ -10,8 +10,9 @@
   const SYNC_REV_STORAGE = "event-tracker:sync-rev";
   const SYNC_DIRTY_STORAGE = "event-tracker:sync-dirty";
 
-  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync, parseWon, formatWon, monthlyRewards } =
+  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync, parseWon, formatWon, phoneKey } =
     window.TrackerModel;
+  const Phone = window.PhoneModel;
 
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -229,12 +230,66 @@
     return state.events.find((e) => e.id === id) || null;
   }
 
-  function hashFor(id) {
-    return id === ALL ? "" : "#" + encodeURIComponent(id);
+  const phoneLines = () => (state.phone ? state.phone.lines : []);
+  const findLine = (id) => phoneLines().find((l) => l.id === id) || null;
+
+  function phoneState() {
+    if (!state.phone) state.phone = { lines: [], tombstones: {} };
+    return state.phone;
+  }
+
+  function touchLine(line) {
+    line.updatedAt = Date.now();
+  }
+
+  function decodePart(part) {
+    try {
+      return decodeURIComponent(part);
+    } catch (e) {
+      return part;
+    }
+  }
+
+  const enc = encodeURIComponent;
+
+  function parseRoute(hash) {
+    const raw = hash.replace(/^#/, "");
+    if (!raw.startsWith("/")) return raw ? { tab: "events", eventId: decodePart(raw), legacy: true } : { tab: "events" };
+    const [name, id, sub] = raw.slice(1).split("/").map(decodePart);
+    if (name === "event" && id) return { tab: "events", eventId: id };
+    if (name === "phone" && id === "new") return { tab: "phone", view: "new" };
+    if (name === "phone" && id) return { tab: "phone", lineId: id, view: sub === "edit" ? "edit" : "detail" };
+    if (name === "phone") return { tab: "phone" };
+    if (name === "monthly") return { tab: "monthly" };
+    return { tab: "events" };
+  }
+
+  function hashOf(r) {
+    if (r.tab === "monthly") return "#/monthly";
+    if (r.tab === "phone") {
+      if (r.view === "new") return "#/phone/new";
+      return r.lineId ? `#/phone/${enc(r.lineId)}${r.view === "edit" ? "/edit" : ""}` : "#/phone";
+    }
+    return r.eventId ? "#/event/" + enc(r.eventId) : "#/events";
+  }
+
+  function parentOf(r) {
+    if (r.eventId) return { tab: "events" };
+    if (r.view === "edit") return { tab: "phone", lineId: r.lineId, view: "detail" };
+    if (r.view) return { tab: "phone" };
+    return null;
+  }
+
+  function currentView() {
+    const r = parseRoute(location.hash);
+    if (r.eventId && !getEvent(r.eventId)) return { tab: "events" };
+    if (r.lineId && !findLine(r.lineId)) return { tab: "phone" };
+    return r;
   }
 
   function selectedEvent() {
-    return state.events.find((e) => hashFor(e.id) === location.hash) || null;
+    const v = currentView();
+    return v.eventId ? getEvent(v.eventId) : null;
   }
 
   function summarize(ev) {
@@ -262,6 +317,9 @@
   const tabsEl = $("#tabs");
   const mainEl = $("#main");
   const backBtn = $("#backBtn");
+  const appTitle = $("#appTitle");
+  const addEventBtn = $("#addEventBtn");
+  const tabbar = $("#tabbar");
 
   const ICONS = {
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -332,28 +390,6 @@
     return html ? `<div class="reward-summary">${html}</div>` : "";
   }
 
-  function monthlyHtml() {
-    const now = new Date();
-    const today = { year: now.getFullYear(), month: now.getMonth() + 1 };
-    const months = monthlyRewards(state.events, today);
-    if (!months.length) return "";
-    const rows = months
-      .map((m) => {
-        const isCurrent = m.year === today.year && m.month === today.month;
-        return `
-          <li class="month-row${isCurrent ? " is-current" : ""}">
-            <span class="month-name">${m.year == null ? "월 미정" : `${m.year}년 ${m.month}월`}</span>
-            <span class="money-line">
-              <span>받은</span><span class="money">${formatWon(m.received)}</span>
-              <span class="money-total">/ 예상 ${formatWon(m.expected)}</span>
-            </span>
-          </li>`;
-      })
-      .join("");
-    return `
-      <p class="section-title">월별 리워드 · 받는 달 기준</p>
-      <ul class="month-list">${rows}</ul>`;
-  }
 
   function renderTabs() {
     const current = selectedEvent();
@@ -422,7 +458,6 @@
           <div><dt>완료</dt><dd>${finished}개</dd></div>
         </dl>
       </section>
-      ${monthlyHtml()}
       ${possible ? `<p class="section-title">금액이 정해진 리워드 기준 · 총 ${formatWon(possible)} 중 ${formatWon(earned)} 달성</p>` : '<p class="section-title">이벤트</p>'}
       <div class="card-list">${cards}</div>`;
   }
@@ -504,14 +539,617 @@
       </div>`;
   }
 
+  const won = (n) => `${Math.round(n || 0).toLocaleString("ko-KR")}원`;
+  const man = (n) => {
+    n = Math.round(n || 0);
+    if (n < 10000) return won(n);
+    const m = Math.floor(n / 10000);
+    const r = n % 10000;
+    return r === 0 ? `${m}만원` : `${m}만 ${r.toLocaleString("ko-KR")}원`;
+  };
+  const ymLabel = (ym) => (ym ? esc(String(ym).replace("-", ".")) : "-");
+  const ymKo = (ym) => {
+    if (!ym) return "-";
+    const [y, m] = String(ym).split("-");
+    return `${esc(y)}년 ${Number(m)}월`;
+  };
+  const dateKo = (d) => {
+    const [y, m, day] = String(d).split("-");
+    return `${esc(y)}년 ${Number(m)}월 ${Number(day)}일`;
+  };
+  const openLabel = (line) => (line.openDate ? dateKo(line.openDate) : ymKo(line.openMonth));
+  const dot = (d) => {
+    const [y, m, day] = String(d).split("-");
+    return `${esc(y)}.${esc(m)}.${esc(day)}`;
+  };
+  const pct = (a, b) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
+  const today = () => Phone.seoulToday();
+  const chevron =
+    '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  const openGroups = new Set();
+  let showAllSchedule = false;
+  const keptDue = new Set();
+
+  function resetPhoneView() {
+    showAllSchedule = false;
+    keptDue.clear();
+  }
+
+  function portHtml(line, detail) {
+    const p = Phone.portWindow(line, today());
+    if (!p.deadline) {
+      return `
+        <div class="port port-missing">
+          <p><b>개통일 일자 미입력 (${ymKo(p.openMonth)})</b></p>
+          <p>개통일 일자를 입력하면 7개월째 날짜(정상가 전환일)가 표시돼요. 번호이동은 그 날짜 전에 해야 해요.</p>
+          ${detail ? `<a class="btn btn-ghost btn-sm" href="${hashOf({ tab: "phone", lineId: line.id, view: "edit" })}" data-go>개통일 입력</a>` : ""}
+        </div>`;
+    }
+    const passed = p.daysLeft <= 0;
+    const age = p.months < 0 ? `개통까지 D-${-p.days}` : `오늘 기준 ${p.months}개월째 (${p.days}일 경과)`;
+    return `
+      <div class="port${passed ? " is-passed" : ""}">
+        <p class="port-row"><span>개통일</span><b>${dot(p.openDate)}</b><em>${age}</em></p>
+        <p class="port-row"><span>7개월째</span><b>${dot(p.deadline)}</b><em>${passed ? "지남" : `D-${p.daysLeft}`}</em></p>
+        <p class="port-note">${passed ? "7개월째가 지나 정상가 요금이 나올 수 있어요." : `${dot(p.deadline)} 전에 번호이동해야 해요 (그날부터 정상가).`}</p>
+      </div>`;
+  }
+
+  function renderPhoneHome() {
+    const lines = phoneLines();
+    const cur = today().slice(0, 7);
+    let sumRecv = 0, sumMax = 0, sumConf = 0, sumCost = 0;
+    lines.forEach((l) => {
+      const t = Phone.totals(l);
+      sumRecv += t.received;
+      sumMax += t.max;
+      sumConf += t.confirmed;
+      sumCost += t.planCost;
+    });
+
+    const cards = lines
+      .map((l, idx) => {
+        const t = Phone.totals(l);
+        const nx = Phone.nextDeposit(l, cur);
+        const ep = Phone.eventPeriod(l, today());
+        const dueCount = Phone.activeItems(l).filter((it) => Phone.isDue(l, it, cur)).length;
+        return `
+        <a class="pcard line-card" href="${hashOf({ tab: "phone", lineId: l.id, view: "detail" })}" data-go data-focus="line:${esc(l.id)}">
+          <div class="top">
+            <div class="badge-num">${idx + 1}</div>
+            <div>
+              <div class="num">${esc(l.number || "번호 미입력")}</div>
+              <div class="carrier">${esc(l.carrier || "통신사 미입력")}${l.openMonth ? ` · ${openLabel(l)} 개통` : ""}</div>
+            </div>
+            ${chevron}
+          </div>
+          ${portHtml(l, false)}
+          ${ep ? `<div class="period-mini ${ep.ended ? "ended" : ""}">📅 <b>${dot(ep.start)} ~ ${dot(ep.end)}</b><span>${ep.status}</span></div>` : ""}
+          <div class="kv-row">
+            <div class="kv"><span>받은 금액</span><b class="ok">${won(t.received)}</b></div>
+            <div class="kv"><span>남은 금액</span><b>${won(t.remaining)}</b></div>
+            <div class="kv"><span>확정</span><b>${man(t.confirmed)}</b></div>
+            <div class="kv"><span>최대</span><b>${man(t.max)}</b></div>
+          </div>
+          ${t.planCost > 0 ? `<div class="profit-line">총 요금 <b>${won(t.planCost)}</b> · 순수익 <b class="${t.net < 0 ? "neg" : "ok"}">${man(t.net)}</b></div>` : ""}
+          <div class="bar"><i style="width:${pct(t.received, t.max)}%"></i></div>
+          ${dueCount ? `<div class="next due-count">지금 체크할 항목 <b>${dueCount}개</b></div>` : ""}
+          ${nx ? `<div class="next">다음 입금: <b>${ymLabel(nx.month)} · ${won(nx.amount)}</b></div>` : t.max > 0 ? '<div class="next">🎉 모든 리워드를 받았어요</div>' : ""}
+        </a>`;
+      })
+      .join("");
+
+    const empty = `
+      <section class="empty empty-sm">
+        <p>등록된 회선이 없어요.<br>회선을 추가하거나 핸드폰 리워드 앱의 백업을 가져오세요.</p>
+        <button type="button" class="btn btn-ghost btn-block" data-act="load-defaults" data-focus="load-defaults">기본 회선 2개 불러오기</button>
+      </section>`;
+
+    return `
+      <section class="hero">
+        <div class="label">전체 ${lines.length}개 회선 · 받은 금액</div>
+        <div class="big">${won(sumRecv)}</div>
+        <div class="bar"><i style="width:${pct(sumRecv, sumMax)}%"></i></div>
+        <div class="row">
+          <div><span class="label">남은 금액</span><b>${won(sumMax - sumRecv)}</b></div>
+          <div><span class="label">확정 / 최대</span><b>${man(sumConf)} / ${man(sumMax)}</b></div>
+        </div>
+        ${sumCost > 0 ? `<div class="hero-net">순수익 <b>${man(sumConf - sumCost)}</b> <span>(확정 − 총 요금 ${won(sumCost)})</span></div>` : ""}
+      </section>
+      <p class="section-title">내 회선</p>
+      ${cards || empty}
+      <a class="btn btn-primary btn-block" href="#/phone/new" data-go>${ICONS.plus}<span>회선 추가</span></a>
+      <div class="footer-tools">
+        <button class="btn btn-ghost btn-sm" type="button" data-act="phone-export">백업 내보내기</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-act="phone-import">백업 가져오기</button>
+      </div>
+      <p class="foot">핸드폰 리워드 앱 백업(JSON)을 그대로 가져올 수 있어요. 회선 데이터는 이벤트와 함께 저장·동기화돼요.</p>`;
+  }
+
+  function itemRow(g, it, where) {
+    const focus = (kind) => `data-focus="${kind}:${where}:${esc(it.id)}"`;
+    return `
+        <div class="item ${it.received ? "got" : ""}">
+          <div class="iname"><b>${esc(it.name)}</b><span>${ymLabel(it.month)}${it.when ? " · " + esc(it.when) : ""} · ${won(it.amount)}</span></div>
+          <div class="checks">
+            <label class="chk"><input type="checkbox" data-act="recv" data-item="${esc(it.id)}" ${focus("recv")} ${it.received ? "checked" : ""} ${g.excluded ? "disabled" : ""}><em>받음</em></label>
+            ${g.cash ? `<label class="chk cash"><input type="checkbox" data-act="cash" data-item="${esc(it.id)}" ${focus("cash")} ${it.cashed ? "checked" : ""} ${g.excluded ? "disabled" : ""}><em>현금전환</em></label>` : ""}
+          </div>
+        </div>`;
+  }
+
+  function renderLineDetail(line) {
+    const t = Phone.totals(line);
+    const cur = today().slice(0, 7);
+    const groupOf = (it) => Phone.groupOf(line, it);
+
+    const rows = Phone.schedule(line);
+    const firstOpen = Math.max(0, rows.findIndex((r) => r.month >= cur || r.got < r.total));
+    const LIMIT = 9;
+    const visible = showAllSchedule ? rows : rows.slice(0, Math.max(LIMIT, firstOpen + 3));
+    const schedHtml = visible
+      .map((r) => {
+        let st;
+        if (r.got >= r.total) st = '<span class="status done">완료</span>';
+        else if (r.got > 0) st = '<span class="status part">일부</span>';
+        else if (r.month < cur) st = '<span class="status late">확인 필요</span>';
+        else st = '<span class="status plan">예정</span>';
+        const chips = r.items
+          .map((it) => {
+            const g = groupOf(it);
+            const cash = g.cash && it.cashed ? " · 전환" : "";
+            return `<span class="pchip ${it.received ? "ok" : ""}">${it.received ? "✓ " : ""}${esc(g.name || it.name)} ${(it.amount / 1000).toLocaleString("ko-KR")}천${cash}</span>`;
+          })
+          .join("");
+        const cls = [r.month === cur ? "current" : "", r.got >= r.total ? "done" : ""].join(" ");
+        return `<li class="${cls}">
+          <div class="m">${ymLabel(r.month)}${r.month === cur ? "<small>이번 달</small>" : ""}</div>
+          <div class="sched-chips">${chips}</div>
+          <div class="amt">${won(r.total)}<small>${st} ${r.got > 0 && r.got < r.total ? won(r.got) : ""}</small></div>
+        </li>`;
+      })
+      .join("");
+    const moreBtn =
+      rows.length > visible.length || showAllSchedule
+        ? `<button class="btn btn-ghost btn-sm sched-more" type="button" data-act="toggle-sched" data-focus="toggle-sched">${showAllSchedule ? "접기" : `전체 ${rows.length}개월 보기 (${ymLabel(rows[rows.length - 1].month)}까지)`}</button>`
+        : "";
+
+    const groupsHtml = line.groups
+      .map((g) => {
+        const its = line.items.filter((i) => i.groupId === g.id);
+        if (!its.length) return "";
+        const gTotal = its.reduce((s, i) => s + i.amount, 0);
+        const gGot = its.filter((i) => i.received).reduce((s, i) => s + i.amount, 0);
+        const key = line.id + ":" + g.id;
+        const isOpen = openGroups.has(key) || (!openGroups.has("init:" + key) && its.length <= 6);
+        const firstMonth = its.reduce((m, i) => (i.month && (!m || i.month < m) ? i.month : m), "");
+        const excludeTitle = g.excludedLabel
+          ? `${esc(g.excludedLabel)} → ${esc(g.name)} 제외`
+          : `${firstMonth ? `${ymKo(firstMonth)} 첫 입금이 없으면 → ` : ""}${esc(g.name)} 전체 제외`;
+        const exclude = g.excludable
+          ? `
+        <label class="switch-row">
+          <p><b>${excludeTitle}</b>켜면 합계·월별 일정에서 빠집니다.</p>
+          <input class="switch" type="checkbox" data-act="exclude" data-group="${esc(g.id)}" data-focus="exclude:${esc(g.id)}" ${g.excluded ? "checked" : ""}>
+        </label>`
+          : "";
+        return `
+        <details class="group ${g.excluded ? "excluded" : ""}" data-key="${esc(key)}" ${isOpen ? "open" : ""}>
+          <summary>
+            <div class="gtitle"><b>${esc(g.name)}${g.uncertain ? '<span class="tag unsure">불확실</span>' : ""}${g.cash ? '<span class="tag cash">현금전환</span>' : ""}${g.excluded && g.excludedLabel ? `<span class="tag forfeit">${esc(g.excludedLabel)}</span>` : ""}</b>
+              <span>${esc(g.summary || "")}</span></div>
+            <div class="gsum"><b>${won(gGot)}</b>/ ${won(gTotal)}</div>
+          </summary>
+          <div class="gbody">
+            ${g.desc ? `<div class="howto">${esc(g.desc)}</div>` : ""}
+            ${exclude}
+            ${g.excluded ? `<div class="note-excluded">${esc(g.excludedLabel || "제외됨")} — 합계와 월별 일정에 포함되지 않아요.</div>` : ""}
+            ${its.map((it) => itemRow(g, it, "g")).join("")}
+          </div>
+        </details>`;
+      })
+      .join("");
+
+    const due = Phone.activeItems(line).filter((it) => keptDue.has(it.id) || Phone.isDue(line, it, cur));
+    due.forEach((it) => keptDue.add(it.id));
+    const dueHtml = due.length
+      ? `
+      <section class="pcard due">
+        <h2>지금 체크할 항목</h2>
+        ${due.map((it) => itemRow(groupOf(it), it, "due")).join("")}
+      </section>`
+      : "";
+
+    const cautions = (line.cautions || []).filter(Boolean);
+    const excludedNames = line.groups.filter((g) => g.excluded).map((g) => g.name).join(", ");
+
+    const ep = Phone.eventPeriod(line, today());
+    const periodHtml = ep
+      ? `
+      <section class="pcard period ${ep.ended ? "ended" : ""}">
+        <h2>📅 이벤트 기간</h2>
+        <div class="period-range">
+          <div><span>개통일</span><b>${dot(ep.start)}</b></div>
+          <i aria-hidden="true">→</i>
+          <div><span>이벤트 종료</span><b>${dot(ep.end)}</b></div>
+        </div>
+        <div class="period-status">${ep.status}<small>총 ${ep.total}일 · ${ep.elapsed}일째</small></div>
+        <div class="bar"><i style="width:${pct(ep.elapsed, ep.total)}%"></i></div>
+        ${ep.note ? `<div class="period-note">${esc(ep.note)}</div>` : ""}
+      </section>`
+      : "";
+
+    return `
+      <section class="pcard">
+        <h2>개통일 · 번호이동</h2>
+        ${portHtml(line, true)}
+      </section>
+      ${periodHtml}
+      ${dueHtml}
+      <section class="pcard">
+        <h2>회선 정보</h2>
+        <dl class="info-grid">
+          <dt>번호</dt><dd>${esc(line.number || "-")}</dd>
+          <dt>통신사</dt><dd>${esc(line.carrier || "-")}</dd>
+          <dt>개통</dt><dd>${line.openDate ? dateKo(line.openDate) : `개통일 일자 미입력 (${ymKo(line.openMonth)})`} 개통${line.openNote ? ` (${esc(line.openNote)})` : ""}</dd>
+          <dt>요금제</dt><dd>${esc(line.plan || "-")}</dd>
+          <dt>월 요금</dt><dd><span class="fee-main">${line.fee ? won(line.fee) : "-"}</span>${line.feeDiscount ? `<span class="fee-alt">추가회선 할인 시 ${won(line.feeDiscount)}</span>` : ""}</dd>
+        </dl>
+        ${line.memo ? `<div class="memo">${esc(line.memo)}</div>` : ""}
+      </section>
+
+      ${cautions.length ? `<section class="pcard caution"><h2>⚠️ 주의사항</h2><ul>${cautions.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></section>` : ""}
+
+      <section class="pcard">
+        <h2>리워드 합계</h2>
+        <div class="totals">
+          <div class="total confirmed"><span>확정</span><b>${man(t.confirmed)}</b><small>${won(t.confirmed)}</small></div>
+          <div class="total"><span>최대</span><b>${man(t.max)}</b><small>${won(t.max)}</small></div>
+          <div class="total received"><span>받은 금액</span><b>${won(t.received)}</b><small>${pct(t.received, t.max)}%</small></div>
+          <div class="total remaining"><span>남은 금액</span><b>${won(t.remaining)}</b><small>미수령</small></div>
+          ${
+            t.planCost > 0
+              ? `<div class="total cost"><span>총 요금</span><b>${won(t.planCost)}</b><small>${won(line.fee)} × ${t.planMonths}개월</small></div>
+          <div class="total net ${t.net < 0 ? "neg" : ""}"><span>순수익</span><b>${man(t.net)}</b><small>확정 − 총 요금</small></div>`
+              : ""
+          }
+          ${t.cashTotal > 0 ? `<div class="total wide"><span>현금전환 완료</span><b>${won(t.cashed)} / ${won(t.cashTotal)}</b></div>` : ""}
+        </div>
+        <div class="bar"><i style="width:${pct(t.received, t.max)}%"></i></div>
+        ${t.hasExcluded ? `<div class="note-excluded">${esc(excludedNames)} 제외됨 → 최대 ${man(t.max)} (원래 ${man(t.all)})</div>` : ""}
+      </section>
+
+      <p class="section-title">월별 입금 예정</p>
+      <section class="pcard">
+        ${rows.length ? `<ul class="sched">${schedHtml}</ul>${moreBtn}` : '<p class="empty-note">일정이 없어요.</p>'}
+      </section>
+
+      <p class="section-title">리워드 항목</p>
+      ${groupsHtml || '<div class="pcard empty-note">리워드 항목이 없어요. 편집에서 추가하세요.</div>'}
+
+      <div class="btn-row">
+        <a class="btn btn-ghost" href="${hashOf({ tab: "phone", lineId: line.id, view: "edit" })}" data-go>${ICONS.edit}<span>편집</span></a>
+        <button class="btn btn-danger-ghost" type="button" data-act="delete-line" data-line="${esc(line.id)}">${ICONS.trash}<span>삭제</span></button>
+      </div>`;
+  }
+
+  const MAX_REPEAT = 60;
+
+  function rewardDraftHtml() {
+    return `
+      <div class="reward-draft">
+        <button type="button" class="btn btn-danger-ghost btn-sm rm" data-act="rm-draft" aria-label="이 항목 삭제">삭제</button>
+        <label class="pfield"><span>리워드 이름</span><input name="r-name" placeholder="예: 웰컴 상품권" required></label>
+        <div class="grid2">
+          <label class="pfield"><span>금액(원)</span><input name="r-amount" type="number" inputmode="numeric" min="0" step="100" placeholder="10000" required></label>
+          <label class="pfield"><span>시작 월</span><input name="r-month" type="month" required></label>
+        </div>
+        <div class="grid2">
+          <label class="pfield"><span>반복 (개월 수)</span><input name="r-repeat" type="number" inputmode="numeric" min="1" max="${MAX_REPEAT}" value="1"></label>
+          <label class="pfield"><span>받는 방법 / 메모</span><input name="r-desc" placeholder="선택"></label>
+        </div>
+        <div class="flags">
+          <label class="flag"><input type="checkbox" name="r-cash"> 현금전환 체크</label>
+          <label class="flag"><input type="checkbox" name="r-unsure"> 불확실 (최대에만 포함)</label>
+        </div>
+      </div>`;
+  }
+
+  function renderLineForm(line) {
+    const v = line || { number: "", carrier: "", openMonth: today().slice(0, 7), openDate: "", eventEnd: "", eventEndNote: "", openNote: "", plan: "", fee: "", feeDiscount: "", memo: "", cautions: [], groups: [], items: [] };
+
+    const existing = (v.groups || [])
+      .map((g) => {
+        const its = v.items.filter((i) => i.groupId === g.id);
+        const sum = its.reduce((s, i) => s + i.amount, 0);
+        return `<div class="existing" data-group="${esc(g.id)}">
+          <div><b>${esc(g.name)}</b><span>${its.length}개 · ${won(sum)}</span></div>
+          <button type="button" class="btn btn-danger-ghost btn-sm" data-act="rm-group">삭제</button>
+        </div>`;
+      })
+      .join("");
+
+    const cancel = line ? hashOf({ tab: "phone", lineId: line.id, view: "detail" }) : "#/phone";
+    return `
+      <form id="lineForm" autocomplete="off" novalidate>
+        <section class="pcard">
+          <h2>기본 정보</h2>
+          <label class="pfield"><span>번호 *</span><input name="number" type="tel" inputmode="tel" placeholder="010-0000-0000" value="${esc(v.number)}" required></label>
+          <label class="pfield"><span>통신사</span><input name="carrier" placeholder="예: ○○모바일" value="${esc(v.carrier)}"></label>
+          <div class="grid2">
+            <label class="pfield"><span>개통일 (연-월-일)</span><input name="openDate" type="date" value="${esc(v.openDate || "")}"></label>
+            <label class="pfield"><span>개통월 (일자를 모를 때만)</span><input name="openMonth" type="month" value="${esc(v.openMonth || "")}"></label>
+          </div>
+          <p class="help">개통일을 넣으면 오늘 기준 몇 개월째인지와 7개월째 날짜(이 날짜 전에 번호이동)가 표시돼요.</p>
+          <div class="grid2">
+            <label class="pfield"><span>이벤트 종료일 (비우면 마지막 리워드 달 말일)</span><input name="eventEnd" type="date" value="${esc(v.eventEnd || "")}"></label>
+            <label class="pfield"><span>종료일 메모</span><input name="eventEndNote" placeholder="예: 번호이동 마감" value="${esc(v.eventEndNote || "")}"></label>
+          </div>
+          <label class="pfield"><span>개통 메모</span><input name="openNote" placeholder="예: 이벤트 가입" value="${esc(v.openNote || "")}"></label>
+          <label class="pfield"><span>요금제</span><input name="plan" placeholder="예: LTE 10GB" value="${esc(v.plan || "")}"></label>
+          <div class="grid2">
+            <label class="pfield"><span>월 요금(원)</span><input name="fee" type="number" inputmode="numeric" min="0" value="${esc(v.fee)}"></label>
+            <label class="pfield"><span>할인 시 요금(원)</span><input name="feeDiscount" type="number" inputmode="numeric" min="0" placeholder="선택" value="${esc(v.feeDiscount)}"></label>
+          </div>
+          <label class="pfield"><span>메모</span><textarea name="memo" placeholder="자유 메모">${esc(v.memo || "")}</textarea></label>
+          <label class="pfield"><span>주의사항 (한 줄에 하나)</span><textarea name="cautions" placeholder="예: 요금제 변경 금지">${esc((v.cautions || []).join("\n"))}</textarea></label>
+        </section>
+
+        ${existing ? `<section class="pcard"><h2>기존 리워드</h2><p class="help">삭제하면 해당 그룹의 체크 기록도 함께 지워집니다 (저장 시 반영).</p>${existing}</section>` : ""}
+
+        <section class="pcard">
+          <h2>리워드 추가</h2>
+          <p class="help">반복 개월 수를 넣으면 시작 월부터 매달 항목이 만들어지고, 각각 받음 체크를 할 수 있어요.</p>
+          <div id="drafts">${line ? "" : rewardDraftHtml()}</div>
+          <button type="button" class="btn btn-ghost btn-block" data-act="add-draft">${ICONS.plus}<span>리워드 항목 추가</span></button>
+        </section>
+
+        <div class="btn-row">
+          <a class="btn btn-ghost" href="${cancel}" data-go data-back>취소</a>
+          <button class="btn btn-primary" type="submit">저장</button>
+        </div>
+      </form>`;
+  }
+
+  function submitLineForm(form, id) {
+    const fd = new FormData(form);
+    const number = String(fd.get("number") || "").trim();
+    if (!number) {
+      toast("번호를 입력하세요");
+      form.elements.number.focus();
+      return;
+    }
+
+    const existing = id ? findLine(id) : null;
+    const line = existing ? existing : { id: uid(), groups: [], items: [] };
+    line.number = number;
+    line.carrier = String(fd.get("carrier") || "").trim();
+    line.openDate = String(fd.get("openDate") || "");
+    line.openMonth = line.openDate ? line.openDate.slice(0, 7) : String(fd.get("openMonth") || "");
+    line.eventEnd = String(fd.get("eventEnd") || "");
+    line.eventEndNote = String(fd.get("eventEndNote") || "").trim();
+    line.openNote = String(fd.get("openNote") || "").trim();
+    line.plan = String(fd.get("plan") || "").trim();
+    line.fee = Number(fd.get("fee")) || 0;
+    line.feeDiscount = Number(fd.get("feeDiscount")) || 0;
+    line.memo = String(fd.get("memo") || "").trim();
+    line.cautions = String(fd.get("cautions") || "").split("\n").map((s) => s.trim()).filter(Boolean);
+
+    const drafts = [];
+    for (const d of form.querySelectorAll(".reward-draft")) {
+      const name = d.querySelector('[name="r-name"]').value.trim();
+      const amount = Number(d.querySelector('[name="r-amount"]').value) || 0;
+      const month = d.querySelector('[name="r-month"]').value || line.openMonth || today().slice(0, 7);
+      const repeatInput = d.querySelector('[name="r-repeat"]');
+      const repeat = repeatInput.value.trim() === "" ? 1 : Number(repeatInput.value);
+      if (!name && !amount) continue;
+      if (!name || !amount) {
+        toast("리워드 이름과 금액을 입력하세요");
+        return;
+      }
+      if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT) {
+        toast(`반복 개월 수는 1~${MAX_REPEAT} 사이 정수로 입력하세요`);
+        repeatInput.focus();
+        return;
+      }
+      drafts.push({ name, amount, month, repeat, desc: d.querySelector('[name="r-desc"]').value.trim(),
+        cash: d.querySelector('[name="r-cash"]').checked, uncertain: d.querySelector('[name="r-unsure"]').checked });
+    }
+
+    const removed = [...form.querySelectorAll(".existing.removed")].map((el) => el.dataset.group);
+    if (removed.length) {
+      const tombstones = phoneState().tombstones;
+      const now = Date.now();
+      line.items.filter((i) => removed.includes(i.groupId)).forEach((i) => (tombstones[phoneKey(line.id, i.id)] = now));
+      removed.forEach((gid) => (tombstones[phoneKey(line.id, gid)] = now));
+      line.groups = line.groups.filter((g) => !removed.includes(g.id));
+      line.items = line.items.filter((i) => !removed.includes(i.groupId));
+    }
+
+    for (const { name, amount, month, repeat, desc, cash, uncertain } of drafts) {
+      const gid = "g-" + uid();
+      line.groups.push({
+        id: gid, name, desc, cash, uncertain, excludable: uncertain, excluded: false,
+        summary: repeat > 1 ? `월 ${won(amount)} × ${repeat}개월 (${ymLabel(month)} ~ ${ymLabel(Phone.addMonths(month, repeat - 1))})` : `${won(amount)} · ${ymLabel(month)}`,
+      });
+      for (let i = 0; i < repeat; i++) {
+        const it = { id: uid(), groupId: gid, name: repeat > 1 ? `${name} ${i + 1}/${repeat}` : name, amount, month: Phone.addMonths(month, i), received: false };
+        if (cash) it.cashed = false;
+        line.items.push(it);
+      }
+    }
+
+    touchLine(line);
+    if (!existing) phoneState().lines.push(line);
+    saveLocalChange();
+    toast("저장했어요");
+    go(hashOf({ tab: "phone", lineId: line.id, view: "detail" }), { replace: true });
+  }
+
+  function onPhoneChange(el, v) {
+    const line = v.view === "detail" && findLine(v.lineId);
+    const act = el.dataset.act;
+    if (!line || !act) return;
+    if (act === "recv" || act === "cash") {
+      const it = line.items.find((i) => i.id === el.dataset.item);
+      if (!it) return;
+      if (act === "recv") {
+        it.received = el.checked;
+        if (!el.checked && "cashed" in it) it.cashed = false;
+      } else {
+        it.cashed = el.checked;
+        if (el.checked) it.received = true;
+      }
+    } else if (act === "exclude") {
+      const g = line.groups.find((x) => x.id === el.dataset.group);
+      if (!g) return;
+      g.excluded = el.checked;
+      toast(el.checked ? `${g.name} 제외 — 합계에서 빠졌어요` : `${g.name} 다시 포함`);
+    } else return;
+    touchLine(line);
+    const topBefore = el.getBoundingClientRect().top;
+    const focusKey = el.dataset.focus;
+    commit();
+    const same = focusKey && mainEl.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
+    if (same) window.scrollBy(0, same.getBoundingClientRect().top - topBefore);
+  }
+
+  async function deleteLine(line) {
+    const ok = await confirmAction(`${line.number} 회선을 삭제할까요?`, "체크 기록도 모두 지워지고, 다른 기기에서도 함께 삭제돼요.");
+    if (!ok) return;
+    const phone = phoneState();
+    phone.tombstones[line.id] = Date.now();
+    phone.lines = phone.lines.filter((l) => l.id !== line.id);
+    saveLocalChange();
+    go("#/phone", { replace: true });
+    toast("삭제했어요");
+  }
+
+  function addPhoneLines(lines) {
+    const result = Phone.importLines(state.phone || { lines: [], tombstones: {} }, lines, Date.now());
+    state = normalizeState(Object.assign({}, state, { phone: result.phone }));
+    saveLocalChange();
+    return result;
+  }
+
+  async function loadDefaultLines() {
+    const lines = Phone.defaultLines();
+    const ok = await confirmAction(
+      "기본 회선 2개를 불러올까요?",
+      `${lines.map((l) => `${l.carrier} ${l.number}`).join("\n")}\n회선과 리워드 항목을 추가해요. 받음 체크는 모두 비어 있어요.`,
+      "불러오기"
+    );
+    if (!ok) return;
+    addPhoneLines(lines);
+    go("#/phone", { replace: true });
+    toast("기본 회선 2개를 불러왔어요");
+  }
+
+  async function importPhoneBackup(lines) {
+    const ok = await confirmAction(
+      "핸드폰 백업을 불러올까요?",
+      `회선 ${lines.length}개를 불러옵니다.\n같은 회선은 백업 내용(받음·현금전환 체크 포함)으로 바뀌고, 백업에 없는 회선과 항목은 그대로 남아요.`,
+      "불러오기"
+    );
+    if (!ok) return;
+    const { added, updated } = addPhoneLines(lines);
+    go("#/phone", { replace: true });
+    toast(`핸드폰 백업을 불러왔어요 (추가 ${added} · 갱신 ${updated})`);
+  }
+
+  function exportPhoneBackup() {
+    downloadJson(`phone-reward-tracker-${today()}.json`, { version: Phone.VERSION, lines: phoneLines() }, "핸드폰 리워드 백업");
+  }
+
+  function renderMonthly() {
+    const rows = Phone.monthlyBoard(state.events, phoneLines(), today());
+    if (!rows.length) {
+      return `
+        <section class="empty">
+          <h2>아직 받을 보상이 없어요</h2>
+          <p>이벤트 단계에 금액을 적거나 핸드폰 회선을 추가하면<br>받는 달 기준으로 모아 보여 드려요.</p>
+        </section>`;
+    }
+    const sum = (key) => rows.reduce((s, r) => s + r[key], 0);
+    const amounts = (x) => `
+      <span class="money-line">
+        <span>받은</span><span class="money">${formatWon(x.received)}</span>
+        <span class="money-total">/ 예상 ${formatWon(x.expected)}${x.uncertain ? ` · 불확실 +${formatWon(x.uncertain)}` : ""}</span>
+      </span>`;
+    const list = rows
+      .map(
+        (r) => `
+          <li class="month-row${r.current ? " is-current" : ""}">
+            <div class="month-head">
+              <span class="month-name">${r.month == null ? "월 미정" : ymKo(r.month)}${r.current ? '<small class="month-now">이번 달</small>' : ""}</span>
+              ${amounts(r)}
+            </div>
+            <ul class="month-sources">
+              ${r.sources
+                .map(
+                  (s) => `<li><span class="source-name"><span class="source-kind">${s.kind === "phone" ? "핸드폰" : "이벤트"}</span>${esc(s.name)}</span>${amounts(s)}</li>`
+                )
+                .join("")}
+            </ul>
+          </li>`
+      )
+      .join("");
+    return `
+      <section class="summary" aria-label="요약">
+        <div class="summary-main">
+          <p class="summary-label">받은 보상</p>
+          <p class="summary-value">${sum("received").toLocaleString("ko-KR")}<small>원</small></p>
+        </div>
+        <dl class="summary-counts">
+          <div><dt>예상</dt><dd>${formatWon(sum("expected"))}</dd></div>
+          ${sum("uncertain") ? `<div><dt>불확실</dt><dd>+${formatWon(sum("uncertain"))}</dd></div>` : ""}
+        </dl>
+      </section>
+      <p class="section-title">월별 보상 · 받는 달 기준</p>
+      <ul class="month-list">${list}</ul>
+      <p class="foot">이벤트: 금액형 리워드, 받은 = 체크한 받는 단계(수령·받기·확인).<br>핸드폰: 항목의 입금 월, 제외한 항목은 빠지고 불확실 항목은 예상(확정) 대신 불확실로 따로 셉니다.</p>`;
+  }
+
+  const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상" };
+
+  function viewTitle(v) {
+    if (v.eventId) return getEvent(v.eventId).name;
+    if (v.view === "detail") return findLine(v.lineId).number || "회선 상세";
+    if (v.view === "edit") return "회선 편집";
+    if (v.view === "new") return "회선 추가";
+    return TAB_TITLE[v.tab];
+  }
+
+  function renderChrome(v) {
+    const title = viewTitle(v);
+    appTitle.textContent = v.tab === "events" ? TAB_TITLE.events : title;
+    document.title = title === TAB_TITLE.events ? title : `${title} · 이벤트 트래커`;
+    backBtn.hidden = !parentOf(v);
+    tabsEl.hidden = v.tab !== "events";
+    addEventBtn.hidden = v.tab !== "events";
+    tabbar.querySelectorAll("[data-tab]").forEach((btn) => {
+      if (btn.dataset.tab === v.tab) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
+  }
+
+  let renderedHash = null;
+
   function render() {
     const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
 
-    renderTabs();
-    const ev = selectedEvent();
-    mainEl.innerHTML = ev ? renderDetail(ev) : renderOverview();
-    backBtn.hidden = !ev;
-    document.title = ev ? `${ev.name} · 이벤트 트래커` : "이벤트 트래커";
+    const v = currentView();
+    if (v.legacy) history.replaceState(history.state, "", hashOf(v));
+    const hash = hashOf(v);
+    const sameView = hash === renderedHash;
+    if (!sameView) resetPhoneView();
+    renderedHash = hash;
+
+    renderChrome(v);
+    if (v.tab === "events") renderTabs();
+    const isForm = v.view === "edit" || v.view === "new";
+    if (!(isForm && sameView)) mainEl.innerHTML = renderView(v);
 
     if (focusKey) {
       const target = document.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
@@ -519,10 +1157,22 @@
     }
   }
 
-  function select(id, options = {}) {
-    const hash = hashFor(id);
+  function renderView(v) {
+    if (v.tab === "monthly") return renderMonthly();
+    if (v.tab === "phone") {
+      if (v.view === "detail") return renderLineDetail(findLine(v.lineId));
+      if (v.view) return renderLineForm(v.view === "edit" ? findLine(v.lineId) : null);
+      return renderPhoneHome();
+    }
+    return v.eventId ? renderDetail(getEvent(v.eventId)) : renderOverview();
+  }
+
+  function go(hash, options = {}) {
     const changed = location.hash !== hash;
-    if (changed) history.pushState({ backToList: !location.hash }, "", hash || location.pathname + location.search);
+    if (changed) {
+      if (options.replace) history.replaceState(null, "", hash);
+      else history.pushState({ from: location.hash }, "", hash);
+    }
     render();
     if (changed) {
       window.scrollTo(0, 0);
@@ -530,14 +1180,19 @@
     }
   }
 
-  function backToList() {
-    if (history.state && history.state.backToList) {
+  function select(id, options = {}) {
+    go(id === ALL ? "#/events" : "#/event/" + enc(id), options);
+  }
+
+  function goBack() {
+    const parent = parentOf(currentView());
+    if (!parent) return;
+    const parentHash = hashOf(parent);
+    if (history.state && hashOf(parseRoute(history.state.from || "")) === parentHash) {
       history.back();
       return;
     }
-    history.replaceState(null, "", location.pathname + location.search);
-    render();
-    window.scrollTo(0, 0);
+    go(parentHash, { replace: true });
   }
 
   window.addEventListener("hashchange", () => {
@@ -802,18 +1457,20 @@
   }
 
   function exportBackup() {
-    const json = JSON.stringify(state, null, 2);
     const d = new Date();
     const pad = (n) => String(n).padStart(2, "0");
-    const filename = `event-tracker-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
-    const blob = new Blob([json], { type: "application/json" });
+    downloadJson(`event-tracker-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`, state, "이벤트 트래커 백업");
+  }
+
+  function downloadJson(filename, data, title) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
 
     let file = null;
     try {
       file = new File([blob], filename, { type: "application/json" });
     } catch (e) {}
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: "이벤트 트래커 백업" }).catch(() => {});
+      navigator.share({ files: [file], title }).catch(() => {});
       return;
     }
     const url = URL.createObjectURL(blob);
@@ -832,19 +1489,26 @@
     const file = importInput.files && importInput.files[0];
     importInput.value = "";
     if (!file) return;
-    const next = parseState(await file.text());
+    const text = await file.text();
+    const next = parseState(text);
     if (!next) {
-      toast("백업 파일을 읽을 수 없어요");
+      let phoneBackup = null;
+      try {
+        phoneBackup = Phone.parseBackup(text);
+      } catch (e) {}
+      if (phoneBackup) importPhoneBackup(phoneBackup.lines);
+      else toast("백업 파일을 읽을 수 없어요");
       return;
     }
     const ok = await confirmAction(
       "백업을 불러올까요?",
-      `이벤트 ${next.events.length}개를 불러옵니다.\n현재 데이터는 모두 대체돼요.${
-        readSyncKey() ? "\n동기화 중이라 서버에만 있는 이벤트는 다시 합쳐져요." : ""
-      }`,
+      `이벤트 ${next.events.length}개${next.phone ? `, 핸드폰 회선 ${next.phone.lines.length}개` : ""}를 불러옵니다.\n${
+        next.phone || !state.phone ? "현재 데이터는 모두 대체돼요." : "현재 이벤트는 대체되고, 핸드폰 데이터는 그대로 남아요."
+      }${readSyncKey() ? "\n동기화 중이라 서버에만 있는 항목은 다시 합쳐져요." : ""}`,
       "불러오기"
     );
     if (!ok) return;
+    if (!next.phone && state.phone) next.phone = state.phone;
     state = next;
     syncBlocked = false;
     localStorage.removeItem(SYNC_REV_STORAGE);
@@ -853,7 +1517,7 @@
     toast("백업을 불러왔어요");
   });
 
-  $("#addEventBtn").addEventListener("click", () => openEventForm(null));
+  addEventBtn.addEventListener("click", () => openEventForm(null));
 
   function openDataMenu() {
     const hasKey = !!readSyncKey();
@@ -881,6 +1545,26 @@
   });
 
   document.addEventListener("click", async (e) => {
+    const tabBtn = e.target.closest("[data-tab]");
+    if (tabBtn) {
+      go(hashOf({ tab: tabBtn.dataset.tab }), { replace: true });
+      return;
+    }
+
+    const link = e.target.closest("a[data-go]");
+    if (link) {
+      e.preventDefault();
+      if (link.hasAttribute("data-back")) goBack();
+      else go(link.getAttribute("href"), { focusMain: link.classList.contains("line-card") });
+      return;
+    }
+
+    const phoneBtn = e.target.closest("[data-act]");
+    if (phoneBtn && phoneBtn.tagName !== "INPUT") {
+      runPhoneAction(phoneBtn);
+      return;
+    }
+
     const selectBtn = e.target.closest("[data-select]");
     if (selectBtn) {
       select(selectBtn.dataset.select, { focusMain: selectBtn.classList.contains("event-card") });
@@ -892,7 +1576,7 @@
       const ev = selectedEvent();
       switch (actionBtn.dataset.action) {
         case "back":
-          backToList();
+          goBack();
           break;
         case "add-event":
           openEventForm(null);
@@ -945,7 +1629,70 @@
     toast(message);
   }
 
+  function runPhoneAction(btn) {
+    switch (btn.dataset.act) {
+      case "phone-export":
+        exportPhoneBackup();
+        break;
+      case "phone-import":
+        importInput.click();
+        break;
+      case "load-defaults":
+        loadDefaultLines();
+        break;
+      case "toggle-sched":
+        showAllSchedule = !showAllSchedule;
+        render();
+        break;
+      case "delete-line": {
+        const line = findLine(btn.dataset.line);
+        if (line) deleteLine(line);
+        break;
+      }
+      case "add-draft": {
+        $("#drafts").insertAdjacentHTML("beforeend", rewardDraftHtml());
+        const all = document.querySelectorAll(".reward-draft");
+        all[all.length - 1].querySelector("input").focus();
+        break;
+      }
+      case "rm-draft":
+        btn.closest(".reward-draft").remove();
+        break;
+      case "rm-group": {
+        const row = btn.closest(".existing");
+        row.classList.toggle("removed");
+        btn.textContent = row.classList.contains("removed") ? "되돌리기" : "삭제";
+        break;
+      }
+    }
+  }
+
+  mainEl.addEventListener("submit", (e) => {
+    if (e.target.id !== "lineForm") return;
+    e.preventDefault();
+    const v = currentView();
+    submitLineForm(e.target, v.view === "edit" ? v.lineId : null);
+  });
+
+  mainEl.addEventListener(
+    "toggle",
+    (e) => {
+      const d = e.target;
+      if (!(d instanceof HTMLDetailsElement) || !d.dataset.key) return;
+      const key = d.dataset.key;
+      openGroups.add("init:" + key);
+      if (d.open) openGroups.add(key);
+      else openGroups.delete(key);
+    },
+    true
+  );
+
   mainEl.addEventListener("change", (e) => {
+    const v = currentView();
+    if (v.tab === "phone") {
+      onPhoneChange(e.target, v);
+      return;
+    }
     const ev = selectedEvent();
     if (!ev) return;
 

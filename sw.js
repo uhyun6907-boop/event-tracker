@@ -1,10 +1,12 @@
-const CACHE_NAME = "event-tracker-v5";
+const CACHE_NAME = "event-tracker-v6";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./model.js",
+  "./phone-defaults.js",
+  "./phone.js",
   "./app.js",
   "./manifest.json",
   "./icon-192.png",

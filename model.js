@@ -1,7 +1,8 @@
 (function (root) {
   "use strict";
 
-  const DATA_VERSION = 2;
+  const DATA_VERSION = 3;
+  const CORE_KEYS = ["version", "updatedAt", "events", "tombstones", "phone"];
 
   function uid() {
     const c = root.crypto;
@@ -78,14 +79,70 @@
     return ev;
   }
 
+  const isObjWithId = (x) => !!x && typeof x === "object" && typeof x.id === "string" && x.id !== "";
+  const isPhoneLine = (l) =>
+    isObjWithId(l) && Array.isArray(l.groups) && Array.isArray(l.items) && l.groups.every(isObjWithId) && l.items.every(isObjWithId);
+  const phoneKey = (lineId, id) => lineId + "/" + id;
+
+  function prunePhoneLine(line, tombstones) {
+    const alive = (id) => !(phoneKey(line.id, id) in tombstones);
+    const groups = line.groups.filter((g) => alive(g.id));
+    const deadGroups = new Set(line.groups.filter((g) => !alive(g.id)).map((g) => g.id));
+    const items = line.items.filter((it) => alive(it.id) && !deadGroups.has(it.groupId));
+    return Object.assign({}, line, { groups, items });
+  }
+
+  function normalizePhoneItem(it) {
+    const item = Object.assign({}, it, { amount: Number(it.amount) || 0, received: !!it.received });
+    if ("cashed" in it) item.cashed = !!it.cashed;
+    return item;
+  }
+
+  function normalizePhoneLine(l) {
+    return Object.assign({}, l, {
+      groups: l.groups.map((g) => Object.assign({}, g)),
+      items: l.items.map(normalizePhoneItem),
+      updatedAt: time(l.updatedAt),
+    });
+  }
+
+  function normalizePhone(raw) {
+    if (raw == null) return undefined;
+    if (typeof raw !== "object" || !Array.isArray(raw.lines) || !raw.lines.every(isPhoneLine)) return null;
+    const tombstones = normalizeTombstones(raw.tombstones);
+    const lines = raw.lines
+      .filter((l) => !(l.id in tombstones))
+      .map((l) => prunePhoneLine(normalizePhoneLine(l), tombstones));
+    return { lines, tombstones };
+  }
+
+  function extraKeys(raw) {
+    const extra = {};
+    Object.keys(raw).forEach((key) => {
+      if (!CORE_KEYS.includes(key)) extra[key] = raw[key];
+    });
+    return extra;
+  }
+
+  function withPhone(state, phone) {
+    if (phone) state.phone = phone;
+    return state;
+  }
+
+  /** Keeps `phone` and any unknown top-level keys, so a newer client's data survives a round trip through this one. */
   function normalizeState(raw) {
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.events)) return null;
+    const phone = normalizePhone(raw.phone);
+    if (phone === null) return null;
     const tombstones = normalizeTombstones(raw.tombstones);
     const events = raw.events
       .filter((e) => e && typeof e === "object")
       .map((e) => normalizeEvent(e, tombstones))
       .filter((ev) => !(ev.id in tombstones));
-    return { version: DATA_VERSION, updatedAt: time(raw.updatedAt), events, tombstones };
+    return withPhone(
+      Object.assign(extraKeys(raw), { version: DATA_VERSION, updatedAt: time(raw.updatedAt), events, tombstones }),
+      phone
+    );
   }
 
   function matchItems(targets, sources, nameOf) {
@@ -143,6 +200,27 @@
     return merged;
   }
 
+  function mergePhoneItem(a, b) {
+    const item = Object.assign({}, a, { received: a.received || b.received });
+    if ("cashed" in a || "cashed" in b) item.cashed = !!(a.cashed || b.cashed);
+    return item;
+  }
+
+  function mergePhoneLine(a, b) {
+    const [newer, older] = newerFirst(a, b);
+    const groups = unionBy(newer.groups, older.groups, (g) => g.id, (x) => x);
+    const items = unionBy(newer.items, older.items, (it) => it.groupId + "\u0000" + (it.name || it.id), mergePhoneItem);
+    return Object.assign({}, older, newer, { id: a.id, groups, items });
+  }
+
+  function mergePhone(server, local) {
+    if (!server || !local) return server || local;
+    const tombstones = mergeTombstones(server.tombstones, local.tombstones);
+    const alive = (lines) => lines.filter((l) => !(l.id in tombstones)).map((l) => prunePhoneLine(l, tombstones));
+    const lines = unionBy(alive(server.lines), alive(local.lines), (l) => l.number || l.id, mergePhoneLine);
+    return { lines, tombstones };
+  }
+
   /** Union of two states. `server` order and ids come first; nothing that exists on only one side is dropped unless tombstoned. */
   function mergeStates(server, local) {
     const tombstones = mergeTombstones(server.tombstones, local.tombstones);
@@ -150,7 +228,15 @@
     const events = unionBy(server.events.filter(alive), local.events.filter(alive), (e) => e.name, (a, b) =>
       mergeEvent(a, b, alive)
     );
-    return { version: DATA_VERSION, updatedAt: Math.max(server.updatedAt, local.updatedAt), events, tombstones };
+    return withPhone(
+      Object.assign(extraKeys(local), extraKeys(server), {
+        version: DATA_VERSION,
+        updatedAt: Math.max(server.updatedAt, local.updatedAt),
+        events,
+        tombstones,
+      }),
+      mergePhone(server.phone, local.phone)
+    );
   }
 
   function canonical(value) {
@@ -163,20 +249,54 @@
     );
   }
 
+  function content(state) {
+    const rest = Object.assign({}, state);
+    delete rest.version;
+    delete rest.updatedAt;
+    return rest;
+  }
+
   function sameContent(x, y) {
-    return canonical([x.events, x.tombstones]) === canonical([y.events, y.tombstones]);
+    return canonical(content(x)) === canonical(content(y));
+  }
+
+  function phoneSeen(server, local) {
+    if (!server) return true;
+    if (!local) return !server.lines.length;
+    const known = (id) => id in local.tombstones;
+    return server.lines.every((sl) => {
+      const ll = local.lines.find((l) => l.id === sl.id);
+      if (!ll) return known(sl.id);
+      return sl.items.every((it) => known(phoneKey(sl.id, it.id)) || ll.items.some((x) => x.id === it.id));
+    });
+  }
+
+  function restoreDropped(server, local) {
+    const missingKeys = Object.keys(extraKeys(server)).filter((key) => !(key in local));
+    const phoneOk = phoneSeen(server.phone, local.phone);
+    if (!missingKeys.length && phoneOk) return local;
+    const restored = Object.assign({}, local);
+    missingKeys.forEach((key) => (restored[key] = server[key]));
+    if (!phoneOk) restored.phone = mergePhone(server.phone, local.phone);
+    return restored;
   }
 
   /**
    * Decide one sync step. `server` is { rev, state|null } with state normalized.
    * Returns {} (nothing to do), { adopt, rev } (server already has everything), or { push, ifMatch }.
-   * Same rev as last sync means the server has not moved, so local is a strict descendant and is pushed as is.
+   * Same rev as last sync means the server has not moved, so local is a strict descendant and is pushed as is,
+   * unless an older client stripped fields from local; those are restored from the server first.
    */
   function planSync(server, local, syncedRev, dirty, now) {
     if (!server.state) {
       return { push: local.updatedAt ? local : Object.assign({}, local, { updatedAt: now }), ifMatch: 0 };
     }
-    if (server.rev === syncedRev) return dirty ? { push: local, ifMatch: server.rev } : {};
+    if (server.rev === syncedRev) {
+      const restored = restoreDropped(server.state, local);
+      if (restored === local) return dirty ? { push: local, ifMatch: server.rev } : {};
+      if (sameContent(restored, server.state)) return { adopt: server.state, rev: server.rev };
+      return { push: Object.assign(restored, { updatedAt: now }), ifMatch: server.rev };
+    }
     const merged = mergeStates(server.state, local);
     if (sameContent(merged, server.state)) return { adopt: server.state, rev: server.rev };
     return { push: Object.assign(merged, { updatedAt: now }), ifMatch: server.rev };
@@ -230,17 +350,21 @@
   }
 
   /**
-   * Won rewards per payout month: [{ year, month, expected, received }], sorted, undated ({ year: null, month: null }) last.
+   * Won rewards per payout month: [{ year, month, expected, received, sources: [{ name, expected, received }] }], sorted, undated ({ year: null, month: null }) last.
    * Month: first M/D in timing (else title) that is not an "M/D까지" deadline.
    * Year: an event's first date falls within the 12 months from ANCHOR_MONTHS_BACK before `today`; later dates fall within the 12 months from there.
    * Received: the step is done and is a receive step (수령/받기/확인), not the action that earns the money.
    */
   function monthlyRewards(events, today) {
     const totals = new Map();
-    const add = (key, won, received) => {
-      const t = totals.get(key) || { expected: 0, received: 0 };
-      t.expected += won;
-      if (received) t.received += won;
+    const add = (key, name, won, received) => {
+      const t = totals.get(key) || { expected: 0, received: 0, sources: [] };
+      let source = t.sources.find((x) => x.name === name);
+      if (!source) t.sources.push((source = { name, expected: 0, received: 0 }));
+      [t, source].forEach((x) => {
+        x.expected += won;
+        if (received) x.received += won;
+      });
       totals.set(key, t);
     };
     events.forEach((ev) => {
@@ -250,7 +374,7 @@
         const won = parseWon(s.reward);
         if (won == null) return;
         const month = payoutMonth(s);
-        add(month ? firstIndexFrom(anchor, month) : null, won, s.done && RECEIVE_STEP.test(s.title));
+        add(month ? firstIndexFrom(anchor, month) : null, ev.name, won, s.done && RECEIVE_STEP.test(s.title));
       });
     });
     return Array.from(totals, ([index, t]) =>
@@ -264,6 +388,8 @@
     statusOf,
     setManualStatus,
     normalizeState,
+    phoneKey,
+    unionBy,
     mergeStates,
     planSync,
     parseWon,

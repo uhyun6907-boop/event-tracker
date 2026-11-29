@@ -20,11 +20,11 @@
 <body>
   <header class="app-header">
     <div class="topbar">
-      <button type="button" class="icon-btn back-btn" id="backBtn" data-action="back" data-focus="back" aria-label="전체 목록으로 뒤로 가기" hidden>
+      <button type="button" class="icon-btn back-btn" id="backBtn" data-action="back" data-focus="back" aria-label="뒤로 가기" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
       <div class="brand">
-        <h1 class="app-title">이벤트 트래커</h1>
+        <h1 class="app-title" id="appTitle">이벤트 트래커</h1>
         <button type="button" class="sync-status" id="syncBtn" data-status="syncing" aria-haspopup="dialog">
           <span class="sync-dot" aria-hidden="true"></span>
           <span class="visually-hidden">동기화 상태:</span>
@@ -43,6 +43,21 @@
   </header>
 
   <main id="main" class="main" tabindex="-1" aria-live="polite"></main>
+
+  <nav class="tabbar" id="tabbar" aria-label="메뉴">
+    <button type="button" class="tabbar-btn" data-tab="events">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>
+      <span>이벤트</span>
+    </button>
+    <button type="button" class="tabbar-btn" data-tab="phone">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+      <span>핸드폰</span>
+    </button>
+    <button type="button" class="tabbar-btn" data-tab="monthly">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span>월별 보상</span>
+    </button>
+  </nav>
 
   <!-- 이벤트 추가/수정 -->
   <dialog class="sheet" id="eventDialog" aria-labelledby="eventDialogTitle">
@@ -153,6 +168,8 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="./model.js" defer></script>
+  <script src="./phone-defaults.js" defer></script>
+  <script src="./phone.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
