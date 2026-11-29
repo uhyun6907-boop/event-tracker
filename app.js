@@ -279,6 +279,7 @@
 
   const tabsEl = $("#tabs");
   const mainEl = $("#main");
+  const backBtn = $("#backBtn");
 
   const ICONS = {
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -289,7 +290,6 @@
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>',
     trash:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
-    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
     download:
@@ -407,10 +407,15 @@
       .join("");
 
     return `
-      <section class="stats" aria-label="요약">
-        <div class="stat"><div class="stat-label">진행 중</div><div class="stat-value">${active}<small>개</small></div></div>
-        <div class="stat"><div class="stat-label">완료</div><div class="stat-value">${finished}<small>개</small></div></div>
-        <div class="stat"><div class="stat-label">받은 금액</div><div class="stat-value accent">${earned.toLocaleString("ko-KR")}<small>원</small></div></div>
+      <section class="summary" aria-label="요약">
+        <div class="summary-main">
+          <p class="summary-label">받은 금액</p>
+          <p class="summary-value">${earned.toLocaleString("ko-KR")}<small>원</small></p>
+        </div>
+        <dl class="summary-counts">
+          <div><dt>진행 중</dt><dd>${active}개</dd></div>
+          <div><dt>완료</dt><dd>${finished}개</dd></div>
+        </dl>
       </section>
       ${possible ? `<p class="section-title">금액이 정해진 리워드 기준 · 총 ${formatWon(possible)} 중 ${formatWon(earned)} 달성</p>` : '<p class="section-title">이벤트</p>'}
       <div class="card-list">${cards}</div>`;
@@ -420,8 +425,8 @@
     const href = safeHref(s.url);
     const titleId = "st-" + s.id;
     const meta = [];
-    if (s.reward.trim()) meta.push(`<div class="meta-row"><span class="meta-key">리워드</span><span class="meta-val reward">${esc(s.reward)}</span></div>`);
-    if (s.timing.trim()) meta.push(`<div class="meta-row"><span class="meta-key">시점</span><span class="meta-val">${esc(s.timing)}</span></div>`);
+    if (s.reward.trim()) meta.push(`<span class="step-reward"><span class="visually-hidden">리워드 </span>${esc(s.reward)}</span>`);
+    if (s.timing.trim()) meta.push(`<span class="step-timing"><span class="visually-hidden">시점 </span>${esc(s.timing)}</span>`);
     return `
       <li class="step${s.done ? " is-done" : ""}">
         <label class="check">
@@ -431,7 +436,7 @@
         </label>
         <div class="step-body">
           <label class="step-title" id="${titleId}" for="${titleId}-c">${esc(s.title)}</label>
-          ${meta.length ? `<div class="step-meta">${meta.join("")}</div>` : ""}
+          ${meta.length ? `<p class="step-meta">${meta.join("")}</p>` : ""}
           ${s.memo.trim() ? `<div class="step-memo">${esc(s.memo)}</div>` : ""}
           ${
             href
@@ -452,7 +457,6 @@
       : `<div class="empty empty-sm"><p>아직 단계가 없어요. 첫 단계를 추가해 보세요.</p></div>`;
 
     return `
-      <button type="button" class="btn btn-ghost back-btn" data-action="back" data-focus="back" aria-label="전체 목록으로 뒤로 가기">${ICONS.back}<span>뒤로</span></button>
       <section class="detail-head" aria-labelledby="detailName">
         <div class="detail-top">
           ${statusBadge(status)}
@@ -462,7 +466,7 @@
         ${progressHtml(sum)}
         ${rewardHtml(sum)}
         <div class="detail-links">
-          <div class="segmented status-toggle" role="radiogroup" aria-label="상태" style="flex:1;min-width:200px">
+          <div class="segmented status-toggle" role="radiogroup" aria-label="상태">
             <input type="radio" id="dStatusP" name="dStatus" value="in_progress" data-status ${status === "in_progress" ? "checked" : ""} data-focus="status:p">
             <label for="dStatusP">진행 중</label>
             <input type="radio" id="dStatusD" name="dStatus" value="done" data-status ${status === "done" ? "checked" : ""} data-focus="status:d">
@@ -500,6 +504,7 @@
     renderTabs();
     const ev = selectedEvent();
     mainEl.innerHTML = ev ? renderDetail(ev) : renderOverview();
+    backBtn.hidden = !ev;
     document.title = ev ? `${ev.name} · 이벤트 트래커` : "이벤트 트래커";
 
     if (focusKey) {

@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>이벤트 트래커</title>
   <meta name="description" content="은행·증권 이벤트 리워드를 체크리스트로 관리하는 앱">
-  <meta name="theme-color" content="#0b1519">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#2f5bea">
+  <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="이벤트">
   <meta name="format-detection" content="telephone=no">
   <link rel="manifest" href="./manifest.json">
@@ -19,27 +19,25 @@
 </head>
 <body>
   <header class="app-header">
-    <div class="header-row">
+    <div class="topbar">
+      <button type="button" class="icon-btn back-btn" id="backBtn" data-action="back" data-focus="back" aria-label="전체 목록으로 뒤로 가기" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
       <div class="brand">
-        <h1 class="app-title">
-          <img src="./icon-192.png" alt="" width="28" height="28" class="app-logo">
-          이벤트 트래커
-        </h1>
+        <h1 class="app-title">이벤트 트래커</h1>
         <button type="button" class="sync-status" id="syncBtn" data-status="syncing" aria-haspopup="dialog">
           <span class="sync-dot" aria-hidden="true"></span>
           <span class="visually-hidden">동기화 상태:</span>
           <span><span id="syncLabel" aria-live="polite"></span><span id="syncTime"></span></span>
         </button>
       </div>
-      <div class="header-actions">
-        <button type="button" class="icon-btn" id="menuBtn" aria-label="더보기 메뉴" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
-        </button>
-        <button type="button" class="btn btn-primary btn-add" id="addEventBtn" aria-label="이벤트 추가">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          <span>이벤트 추가</span>
-        </button>
-      </div>
+      <button type="button" class="icon-btn" id="menuBtn" aria-label="더보기 메뉴" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      </button>
+      <button type="button" class="btn btn-primary btn-sm btn-add" id="addEventBtn" aria-label="이벤트 추가">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>이벤트 추가</span>
+      </button>
     </div>
     <nav class="tabs" id="tabs" role="tablist" aria-label="이벤트 선택"></nav>
   </header>
