@@ -289,6 +289,7 @@
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>',
     trash:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
     download:
@@ -451,6 +452,7 @@
       : `<div class="empty empty-sm"><p>아직 단계가 없어요. 첫 단계를 추가해 보세요.</p></div>`;
 
     return `
+      <button type="button" class="btn btn-ghost back-btn" data-action="back" data-focus="back" aria-label="전체 목록으로 뒤로 가기">${ICONS.back}<span>뒤로</span></button>
       <section class="detail-head" aria-labelledby="detailName">
         <div class="detail-top">
           ${statusBadge(status)}
@@ -488,7 +490,6 @@
       </div>
 
       <div class="danger-zone">
-        <button type="button" class="btn btn-ghost" data-select="${ALL}">전체로 돌아가기</button>
         <button type="button" class="btn btn-danger-ghost" data-action="delete-event">${ICONS.trash}<span>이벤트 삭제</span></button>
       </div>`;
   }
@@ -510,12 +511,22 @@
   function select(id, options = {}) {
     const hash = hashFor(id);
     const changed = location.hash !== hash;
-    if (changed) history.pushState(null, "", hash || location.pathname + location.search);
+    if (changed) history.pushState({ backToList: !location.hash }, "", hash || location.pathname + location.search);
     render();
     if (changed) {
       window.scrollTo(0, 0);
       if (options.focusMain) mainEl.focus({ preventScroll: true });
     }
+  }
+
+  function backToList() {
+    if (history.state && history.state.backToList) {
+      history.back();
+      return;
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+    render();
+    window.scrollTo(0, 0);
   }
 
   window.addEventListener("hashchange", () => {
@@ -869,6 +880,9 @@
     if (actionBtn) {
       const ev = selectedEvent();
       switch (actionBtn.dataset.action) {
+        case "back":
+          backToList();
+          break;
         case "add-event":
           openEventForm(null);
           break;
