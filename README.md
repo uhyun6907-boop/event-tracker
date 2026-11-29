@@ -5,6 +5,11 @@ A mobile-first PWA for tracking bank/securities promotion events as step-by-step
 
 - 🔗 **앱 주소 / Live:** https://uhyun6907-boop.github.io/event-tracker/
 - 단계 체크, 리워드 합계(금액형 + 주식·쿠폰 같은 기타 리워드), 시점/마감, 메모, 링크
+- **월별 리워드**(전체 화면): 금액형 리워드를 받는 달별로 `받은 / 예상`으로 보여 줍니다.
+  - 달: 시점(없으면 제목)의 첫 `월/일`. `11/30까지` 같은 마감일은 건너뜁니다. 날짜가 없으면 **월 미정**.
+  - 연도: 이벤트의 첫 날짜를 오늘 기준 9개월 전~2개월 후 사이 해로 두고, 그 뒤 날짜는 그 달부터 12개월 안에 놓습니다 (12/16 → 1/16 → … → 11/16 이면 마지막은 다음 해 11월).
+  - 받은: 체크된 **받는 단계**(제목에 `수령`·`받기`·`확인`)만. 결제·사용처럼 돈이 나중에 들어오는 단계는 체크해도 예상에 남습니다.
+  - 같은 돈을 두 이벤트에 금액으로 적으면 두 번 셉니다. 한쪽은 `5천 원 상품권`처럼 금액이 아닌 말로 적으세요(금액형은 `5천 원`, `1만 원`처럼 금액만 적은 것).
 - 진행 중 / 완료 상태: 모든 단계를 체크하면 자동으로 **완료**, 하나라도 해제하면 **진행 중**으로 바뀝니다. 직접 바꿀 수도 있어요.
 - 오프라인에서도 동작합니다 (서비스 워커 캐시).
 
@@ -62,19 +67,19 @@ python3 -m http.server 8000   # http://localhost:8000
 | --- | --- |
 | `index.html` | 앱 셸, 다이얼로그 |
 | `styles.css` | 스타일 (다크 테마, safe-area 대응) |
-| `model.js` | 데이터 모델: 정규화, 합치기(merge), tombstone, 동기화 판단(`planSync`) |
+| `model.js` | 데이터 모델: 정규화, 합치기(merge), tombstone, 동기화 판단(`planSync`), 금액 읽기(`parseWon`), 월별 리워드(`monthlyRewards`) |
 | `app.js` | 상태 관리, 렌더링, localStorage, 동기화 |
 | `sw.js` | 서비스 워커 (앱 셸 프리캐시, network-first + 오프라인 캐시) |
 | `manifest.json` | 웹 앱 매니페스트 |
 
 서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다.
-캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v2`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
+캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v5`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
 **폰에서 새 버전 받기:** 온라인에서 앱을 열면 새 서비스 워커가 설치되고 화면이 한 번 자동으로 새로고침됩니다. 안 바뀌었으면 앱을 완전히 닫았다가 다시 여세요.
 
 The service worker is network-first; the cache is only an offline fallback. `CACHE_NAME` is versioned and old caches (including the unversioned `event-tracker`) are removed on activate. Open the app online once (it reloads itself when the new worker takes over), or close and reopen it.
 
 ```bash
-node --test test/*.test.js   # model.js: merge, tombstone, planSync
+node --test test/*.test.js   # model.js: merge, tombstone, planSync, parseWon, 월별 리워드
 ```
 
 모든 경로가 상대 경로(`./`)라서 GitHub Pages 하위 경로(`/event-tracker/`)에서도 그대로 동작합니다.

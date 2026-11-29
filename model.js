@@ -182,6 +182,82 @@
     return { push: Object.assign(merged, { updatedAt: now }), ifMatch: server.rev };
   }
 
+  function parseBelowTenThousand(part) {
+    const m = part.match(/^(?:(\d+(?:\.\d+)?)천)?(\d+(?:\.\d+)?)?$/);
+    if (!m || !(m[1] || m[2])) return null;
+    return parseFloat(m[1] || 0) * 1e3 + parseFloat(m[2] || 0);
+  }
+
+  function parseWon(text) {
+    const s = String(text || "").replace(/[\s,]/g, "").replace(/^₩/, "").replace(/원$/, "");
+    const m = s.match(/^(?:([^억만]+)억)?(?:([^억만]+)만)?([^억만]*)$/);
+    if (!m || !(m[1] || m[2] || m[3])) return null;
+    const [eok, man, rest] = [m[1], m[2], m[3]].map((part) => (part ? parseBelowTenThousand(part) : 0));
+    if (eok == null || man == null || rest == null) return null;
+    return Math.round(eok * 1e8 + man * 1e4 + rest);
+  }
+
+  function formatWon(n) {
+    return n.toLocaleString("ko-KR") + "원";
+  }
+
+  const DATE_PATTERN = /(?<!\d)(1[0-2]|0?[1-9])\/([12]\d|3[01]|0?[1-9])(?!\d)(\s*까지)?/g;
+  const RECEIVE_STEP = /수령|받기|확인/;
+  const ANCHOR_MONTHS_BACK = 9;
+
+  function datesIn(text) {
+    return Array.from(text.matchAll(DATE_PATTERN), (m) => ({ month: Number(m[1]), isDeadline: !!m[3] }));
+  }
+
+  function payoutMonth(step) {
+    const payout = (text) => datesIn(text).find((d) => !d.isDeadline);
+    const date = payout(step.timing) || payout(step.title);
+    return date ? date.month : null;
+  }
+
+  function firstMonthOf(ev) {
+    for (const s of ev.steps) {
+      const date = datesIn(s.timing)[0] || datesIn(s.title)[0];
+      if (date) return date.month;
+    }
+    return null;
+  }
+
+  const monthIndex = (year, month) => year * 12 + month - 1;
+
+  function firstIndexFrom(fromIndex, month) {
+    return fromIndex + ((month - 1 - (fromIndex % 12) + 12) % 12);
+  }
+
+  /**
+   * Won rewards per payout month: [{ year, month, expected, received }], sorted, undated ({ year: null, month: null }) last.
+   * Month: first M/D in timing (else title) that is not an "M/D까지" deadline.
+   * Year: an event's first date falls within the 12 months from ANCHOR_MONTHS_BACK before `today`; later dates fall within the 12 months from there.
+   * Received: the step is done and is a receive step (수령/받기/확인), not the action that earns the money.
+   */
+  function monthlyRewards(events, today) {
+    const totals = new Map();
+    const add = (key, won, received) => {
+      const t = totals.get(key) || { expected: 0, received: 0 };
+      t.expected += won;
+      if (received) t.received += won;
+      totals.set(key, t);
+    };
+    events.forEach((ev) => {
+      const first = firstMonthOf(ev);
+      const anchor = first && firstIndexFrom(monthIndex(today.year, today.month) - ANCHOR_MONTHS_BACK, first);
+      ev.steps.forEach((s) => {
+        const won = parseWon(s.reward);
+        if (won == null) return;
+        const month = payoutMonth(s);
+        add(month ? firstIndexFrom(anchor, month) : null, won, s.done && RECEIVE_STEP.test(s.title));
+      });
+    });
+    return Array.from(totals, ([index, t]) =>
+      Object.assign(index == null ? { year: null, month: null } : { year: Math.floor(index / 12), month: (index % 12) + 1 }, t)
+    ).sort((a, b) => (a.year == null) - (b.year == null) || monthIndex(a.year, a.month) - monthIndex(b.year, b.month));
+  }
+
   const api = {
     uid,
     emptyState,
@@ -190,6 +266,9 @@
     normalizeState,
     mergeStates,
     planSync,
+    parseWon,
+    formatWon,
+    monthlyRewards,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.TrackerModel = api;

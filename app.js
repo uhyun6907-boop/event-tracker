@@ -10,7 +10,8 @@
   const SYNC_REV_STORAGE = "event-tracker:sync-rev";
   const SYNC_DIRTY_STORAGE = "event-tracker:sync-dirty";
 
-  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync } = window.TrackerModel;
+  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync, parseWon, formatWon, monthlyRewards } =
+    window.TrackerModel;
 
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -47,25 +48,6 @@
     } catch (e) {
       return "";
     }
-  }
-
-  function parseBelowTenThousand(part) {
-    const m = part.match(/^(?:(\d+(?:\.\d+)?)천)?(\d+(?:\.\d+)?)?$/);
-    if (!m || !(m[1] || m[2])) return null;
-    return parseFloat(m[1] || 0) * 1e3 + parseFloat(m[2] || 0);
-  }
-
-  function parseWon(text) {
-    const s = String(text || "").replace(/[\s,]/g, "").replace(/^₩/, "").replace(/원$/, "");
-    const m = s.match(/^(?:([^억만]+)억)?(?:([^억만]+)만)?([^억만]*)$/);
-    if (!m || !(m[1] || m[2] || m[3])) return null;
-    const [eok, man, rest] = [m[1], m[2], m[3]].map((part) => (part ? parseBelowTenThousand(part) : 0));
-    if (eok == null || man == null || rest == null) return null;
-    return Math.round(eok * 1e8 + man * 1e4 + rest);
-  }
-
-  function formatWon(n) {
-    return n.toLocaleString("ko-KR") + "원";
   }
 
   function step(title, reward, timing, memo, url, done) {
@@ -350,6 +332,29 @@
     return html ? `<div class="reward-summary">${html}</div>` : "";
   }
 
+  function monthlyHtml() {
+    const now = new Date();
+    const today = { year: now.getFullYear(), month: now.getMonth() + 1 };
+    const months = monthlyRewards(state.events, today);
+    if (!months.length) return "";
+    const rows = months
+      .map((m) => {
+        const isCurrent = m.year === today.year && m.month === today.month;
+        return `
+          <li class="month-row${isCurrent ? " is-current" : ""}">
+            <span class="month-name">${m.year == null ? "월 미정" : `${m.year}년 ${m.month}월`}</span>
+            <span class="money-line">
+              <span>받은</span><span class="money">${formatWon(m.received)}</span>
+              <span class="money-total">/ 예상 ${formatWon(m.expected)}</span>
+            </span>
+          </li>`;
+      })
+      .join("");
+    return `
+      <p class="section-title">월별 리워드 · 받는 달 기준</p>
+      <ul class="month-list">${rows}</ul>`;
+  }
+
   function renderTabs() {
     const current = selectedEvent();
     const items = [{ id: ALL, name: "전체", status: null }].concat(
@@ -417,6 +422,7 @@
           <div><dt>완료</dt><dd>${finished}개</dd></div>
         </dl>
       </section>
+      ${monthlyHtml()}
       ${possible ? `<p class="section-title">금액이 정해진 리워드 기준 · 총 ${formatWon(possible)} 중 ${formatWon(earned)} 달성</p>` : '<p class="section-title">이벤트</p>'}
       <div class="card-list">${cards}</div>`;
   }

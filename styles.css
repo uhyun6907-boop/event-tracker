@@ -268,6 +268,21 @@ a { color: var(--primary); }
 .summary-counts dt { color: var(--sub); }
 .summary-counts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 
+.month-list {
+  margin: 0;
+  padding: 4px 16px;
+  list-style: none;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.month-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 9px 0; }
+.month-row + .month-row { border-top: 1px solid var(--line); }
+.month-name { flex: none; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.month-row .money-line { justify-content: flex-end; gap: 4px; font-size: 13px; }
+.month-row .money-line .money { font-size: 15px; }
+.month-row.is-current .month-name { color: var(--primary); }
+
 .card-list { display: grid; gap: 12px; }
 
 .event-card {
