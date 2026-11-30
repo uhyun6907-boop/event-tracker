@@ -372,6 +372,13 @@
         "reason": "phone-lines-extras-from-bot.md (2026-11-30)"
       },
       {
+        "line": "line-1",
+        "group": "g-membership",
+        "replaceDesc": "매월 1일 홈페이지 > 혜택 > 멤버십에서 받아 Npay로 등록 (2027년 7월 번호이동 예정 → 8회)",
+        "with": "매월 1일 홈페이지 > 혜택 > 멤버십에서 받아 Npay로 등록 (2027년 6월 말 마지막 꿀머니 확인 뒤 번호이동 예정 → 8회)",
+        "reason": "사용자 정정 2026-11-30: 번호이동 계획은 2027년 6월 말 마지막 꿀머니 확인 뒤 (멤버십 쿠폰 8회 2026.11~2027.06 그대로)"
+      },
+      {
         "line": "line-2-shake",
         "fill": {
           "cliffMonths": 7

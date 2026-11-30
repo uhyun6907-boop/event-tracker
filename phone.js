@@ -225,12 +225,15 @@
 
   const isEmpty = (v) => v == null || v === "";
 
-  function fillMissing(line, now) {
-    const fills = {};
-    Defaults.corrections
-      .filter((c) => c.fill && c.line === line.id)
-      .forEach((c) => Object.entries(c.fill).forEach(([key, value]) => isEmpty(line[key]) && (fills[key] = value)));
-    return Object.keys(fills).length ? Object.assign({}, line, fills, now ? { updatedAt: now } : {}) : line;
+  function correctLine(line, now) {
+    const corrections = Defaults.corrections.filter((c) => c.line === line.id);
+    const fixes = {};
+    corrections
+      .filter((c) => c.fill)
+      .forEach((c) => Object.entries(c.fill).forEach(([key, value]) => isEmpty(line[key]) && (fixes[key] = value)));
+    const descFix = (g) => corrections.find((c) => c.replaceDesc === g.desc && c.group === g.id);
+    if (line.groups.some(descFix)) fixes.groups = line.groups.map((g) => (descFix(g) ? Object.assign({}, g, { desc: descFix(g).with }) : g));
+    return Object.keys(fixes).length ? Object.assign({}, line, fixes, now ? { updatedAt: now } : {}) : line;
   }
 
   function correctCautions(lines) {
@@ -247,9 +250,12 @@
     return lines;
   }
 
-  /** v6: the documented corrections in phone-defaults.js. Idempotent; `fill` only sets fields that are empty. */
+  /**
+   * v6: the documented corrections in phone-defaults.js. Idempotent; `fill` only sets fields that are empty and
+   * `replaceDesc` only replaces a group desc that is still exactly the old text.
+   */
   function applyCorrections(lines) {
-    return correctCautions(lines).map((line) => fillMissing(line));
+    return correctCautions(lines).map((line) => correctLine(line));
   }
 
   function migrate(s) {
@@ -284,7 +290,8 @@
    * Adds or updates `incoming` lines (a backup or the defaults) in `phone`. The incoming copy wins every field it has,
    * including received/cashed; groups and items only in the existing line are kept. Lines match by id, then number.
    * A line whose id was deleted comes back under a new id so the old tombstone keeps deleting the old copy elsewhere.
-   * Correction `fill`s (e.g. 우리WON openDate) run after the merge, so they never replace a value already on this device.
+   * Correction `fill`s (e.g. 우리WON openDate) and `replaceDesc`s run after the merge, so they never replace a value
+   * already on this device or in the backup other than the exact old text.
    */
   function importLines(phone, incoming, now) {
     const tombstones = Object.assign({}, phone.tombstones);
@@ -312,7 +319,7 @@
       lines[at] = Object.assign({}, base, src, { id: base.id, groups, items, updatedAt: now });
       updated++;
     }
-    return { phone: { lines: lines.map((line) => fillMissing(line, now)), tombstones }, added, updated };
+    return { phone: { lines: lines.map((line) => correctLine(line, now)), tombstones }, added, updated };
   }
 
   const lineName = (line) => line.carrier || line.number || "회선";

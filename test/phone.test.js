@@ -9,6 +9,9 @@ const P = require("../phone.js");
 const fixture = require("./fixtures/phone-lines-from-app-v5.json");
 const SYNC_COPY = path.join(__dirname, "../../event-tracker-sync/phone-lines-from-app-v5.json");
 const OLD_CAUTION = "번호이동은 2027년 7월 1일 이후 (6번째 꿀머니 확인 뒤)";
+const OLD_MEMBERSHIP_DESC = "매월 1일 홈페이지 > 혜택 > 멤버십에서 받아 Npay로 등록 (2027년 7월 번호이동 예정 → 8회)";
+const NEW_MEMBERSHIP_DESC = "매월 1일 홈페이지 > 혜택 > 멤버십에서 받아 Npay로 등록 (2027년 6월 말 마지막 꿀머니 확인 뒤 번호이동 예정 → 8회)";
+const membership = (line) => line.groups.find((g) => g.id === "g-membership");
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 test("in-app default source is the phone app's v5 JSON, field for field", () => {
@@ -29,6 +32,8 @@ test("default lines equal the JSON except the documented deltas", () => {
     "이벤트 페이지 대상 요금제 9종에 우리WON LTE 500MB/50분이 없음. 1월 말 꿀머니가 실제로 들어오는지 확인.",
     "Npay 웰컴: 이벤트 페이지상 2027.03.18까지"
   );
+  assert.equal(membership(won).desc, OLD_MEMBERSHIP_DESC);
+  membership(won).desc = NEW_MEMBERSHIP_DESC;
   shake.cliffMonths = 7;
   shake.cautions.push("번호이동 시기에 따라 Npay 7회차를 못 받을 수 있음. 일단 합계에 포함.");
 
@@ -39,7 +44,10 @@ test("default lines equal the JSON except the documented deltas", () => {
   assert.equal(lines[0].openMonth, "2026-11");
   assert.equal("cliffMonths" in lines[0], false);
   assert.equal(lines[0].cautions.some((c) => /7개월/.test(c)), false);
-  assert.match(lines[0].groups.find((g) => g.id === "g-membership").desc, /2027년 7월 번호이동 예정 → 8회/);
+  assert.match(membership(lines[0]).desc, /\(2027년 6월 말 마지막 꿀머니 확인 뒤 번호이동 예정 → 8회\)$/);
+  assert.deepEqual(lines[0].items.filter((i) => i.groupId === "g-membership").map((i) => [i.month, i.amount]),
+    ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06"].map((m) => [m, 5000]));
+  assert.equal(lines[0].fee, 2100);
   assert.deepEqual(lines.map((l) => l.groups.map((g) => [g.id, l.items.filter((i) => i.groupId === g.id).length])), [
     [["g-membership", 8], ["g-npay", 1], ["g-honey", 6]],
     [["g-shake-npay", 7], ["g-shake-open", 1], ["g-shake-open-2", 1]],
@@ -181,6 +189,34 @@ test("a phone backup imported into an empty tab gets corrections; a deleted line
   assert.notEqual(back.lines[0].id, "line-1");
   const merged = mergeStates(normalizeState({ events: [], phone: back }), normalizeState({ events: [], phone: { lines: [], tombstones: { "line-1": 3 } } }));
   assert.equal(merged.phone.lines.length, 2);
+});
+
+test("importing a backup with the old membership desc corrects only that desc; a custom desc is kept", () => {
+  const s = JSON.parse(userBackup());
+  s.lines[0].items.find((i) => i.name === "멤버십 쿠폰 2/8").received = true;
+  s.lines[0].items.find((i) => i.name === "꿀머니 1회차").cashed = true;
+  const checks = (line) => line.items.map((i) => [i.name, i.received, i.cashed]);
+  const backupChecks = checks(s.lines[0]);
+  const backupGroup = clone(membership(s.lines[0]));
+
+  const onDefaults = P.importLines({ lines: [], tombstones: {} }, P.defaultLines(), 1).phone;
+  for (const base of [{ lines: [], tombstones: {} }, onDefaults]) {
+    const won = P.importLines(base, P.parseBackup(JSON.stringify(s)).lines, 2).phone.lines[0];
+    assert.equal(membership(won).desc, NEW_MEMBERSHIP_DESC);
+    assert.deepEqual(membership(won), Object.assign({}, backupGroup, { desc: NEW_MEMBERSHIP_DESC }));
+    assert.deepEqual(checks(won), backupChecks);
+  }
+
+  const v6 = clone(s);
+  v6.version = 6;
+  const deviceWithOld = { lines: [Object.assign(clone(s.lines[0]), { updatedAt: 1 })], tombstones: {} };
+  assert.equal(membership(P.importLines(deviceWithOld, P.parseBackup(JSON.stringify(v6)).lines, 2).phone.lines[0]).desc, NEW_MEMBERSHIP_DESC);
+
+  const custom = clone(s);
+  membership(custom.lines[0]).desc = "내가 고친 설명";
+  const kept = P.importLines(onDefaults, P.parseBackup(JSON.stringify(custom)).lines, 3).phone.lines[0];
+  assert.equal(membership(kept).desc, "내가 고친 설명");
+  assert.deepEqual(checks(kept), backupChecks);
 });
 
 test("parseBackup rejects files that are not phone backups", () => {
