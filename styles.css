@@ -722,6 +722,8 @@ body.modal-open .tabbar { visibility: hidden; }
 .port.is-passed { border-color: var(--danger); background: var(--danger-soft); }
 .port.is-passed em { color: var(--danger); }
 .port-missing { border-style: dashed; }
+.port-plain { border-color: var(--line); background: var(--bg); }
+.port-plain em { color: var(--primary); }
 .port-missing p + p { margin-top: 2px; font-size: 13px; color: var(--sub); }
 .port-missing .btn { margin-top: 8px; }
 .pcard .port:first-of-type { margin-top: 0; }

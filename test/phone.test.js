@@ -16,26 +16,47 @@ test("in-app default source is the phone app's v5 JSON, field for field", () => 
   if (fs.existsSync(SYNC_COPY)) assert.deepEqual(Defaults.source, JSON.parse(fs.readFileSync(SYNC_COPY, "utf8")));
 });
 
-test("default lines equal the JSON except the documented caution replacement and extras", () => {
+test("default lines equal the JSON except the documented deltas", () => {
   const lines = P.defaultLines();
   const expected = clone(fixture.lines);
   const [won, shake] = expected;
-  won.cautions[won.cautions.indexOf(OLD_CAUTION)] = Defaults.corrections[0].with;
+
+  won.openDate = "2026-11-12";
+  won.cautions[won.cautions.indexOf(OLD_CAUTION)] = "번호이동 계획: 2027년 6월 말 마지막(6번째) 꿀머니 입금 확인 뒤";
   won.cautions.push(
+    "가입월 포함 2개월 할인 후, 동일명의 추가회선이 없으면 3개월차부터 월 2,100원",
+    "꿀머니 6회 2027.01~06 월말, 지급일에 회선 유지 필요",
     "이벤트 페이지 대상 요금제 9종에 우리WON LTE 500MB/50분이 없음. 1월 말 꿀머니가 실제로 들어오는지 확인.",
     "Npay 웰컴: 이벤트 페이지상 2027.03.18까지"
   );
+  shake.cliffMonths = 7;
   shake.cautions.push("번호이동 시기에 따라 Npay 7회차를 못 받을 수 있음. 일단 합계에 포함.");
+
   assert.deepEqual(lines, expected);
   assert.equal(Defaults.corrections.every((c) => c.reason), true);
+  assert.deepEqual(P.applyCorrections(clone(lines)), lines);
 
-  assert.equal(lines[0].cautions.includes(OLD_CAUTION), false);
-  assert.equal("openDate" in lines[0], false);
+  assert.equal(lines[0].openMonth, "2026-11");
+  assert.equal("cliffMonths" in lines[0], false);
+  assert.equal(lines[0].cautions.some((c) => /7개월/.test(c)), false);
+  assert.match(lines[0].groups.find((g) => g.id === "g-membership").desc, /2027년 7월 번호이동 예정 → 8회/);
+  assert.deepEqual(lines.map((l) => l.groups.map((g) => [g.id, l.items.filter((i) => i.groupId === g.id).length])), [
+    [["g-membership", 8], ["g-npay", 1], ["g-honey", 6]],
+    [["g-shake-npay", 7], ["g-shake-open", 1], ["g-shake-open-2", 1]],
+  ]);
   assert.equal(lines[0].groups.find((g) => g.id === "g-honey").uncertain, false);
   assert.equal(lines[1].items.find((i) => i.name === "Npay 5,000P 7/7").groupId, "g-shake-npay");
   assert.equal(lines[1].groups.find((g) => g.id === "g-shake-npay").excluded, false);
   assert.match(lines[1].groups.find((g) => g.id === "g-shake-npay").desc, /\(평생\)/);
-  assert.deepEqual(P.applyCorrections(clone(lines)), lines);
+});
+
+test("fill corrections never overwrite a value the user entered", () => {
+  const lines = clone(fixture.lines);
+  lines[0].openDate = "2026-11-13";
+  lines[1].cliffMonths = 0;
+  P.applyCorrections(lines);
+  assert.equal(lines[0].openDate, "2026-11-13");
+  assert.equal(lines[1].cliffMonths, 0);
 });
 
 test("7개월째 is the same day 7 calendar months later, clamped to month end", () => {
@@ -56,12 +77,18 @@ test("months elapsed counts whole months and agrees with the 7개월째 date", (
   assert.equal(P.monthsElapsed("2026-11-21", "2026-11-20"), -1);
 });
 
-test("port window: shake shows 2027-06-21, 우리WON has no day so no date", () => {
+test("port window: only a line with cliffMonths gets a 번호이동 deadline", () => {
   const [won, shake] = P.defaultLines();
   assert.deepEqual(P.portWindow(shake, "2026-11-30"), {
-    openDate: "2026-11-21", openMonth: "2026-11", months: 0, days: 9, deadline: "2027-06-21", daysLeft: 203,
+    openDate: "2026-11-21", openMonth: "2026-11", months: 0, day: 10, cliffMonths: 7, deadline: "2027-06-21", daysLeft: 203,
   });
-  assert.deepEqual(P.portWindow(won, "2026-11-30"), { openDate: "", openMonth: "2026-11", deadline: null });
+  assert.deepEqual(P.portWindow(won, "2026-11-30"), {
+    openDate: "2026-11-12", openMonth: "2026-11", months: 0, day: 19, cliffMonths: 0, deadline: null, daysLeft: null,
+  });
+  assert.equal(P.portWindow(won, "2027-06-12").months, 7);
+  assert.deepEqual(P.portWindow({ openMonth: "2026-11", cliffMonths: 7 }, "2026-11-30"), { openDate: "", openMonth: "2026-11", cliffMonths: 7, deadline: null });
+  const oldBackupLine = clone(fixture.lines[1]);
+  assert.equal(P.portWindow(oldBackupLine, "2026-11-30").deadline, null);
 });
 
 test("today is taken in Asia/Seoul", () => {
@@ -137,12 +164,17 @@ test("a phone backup imported over the defaults: backup wins checks and edits, n
   assert.equal(won.memo, "내가 쓴 메모");
   assert.equal(won.updatedAt, NOW);
   assert.deepEqual(won.cautions, P.defaultLines()[0].cautions);
+
+  const edited = clone(defaults);
+  edited.lines[0].openDate = "2026-11-13";
+  assert.equal(P.importLines(edited, P.parseBackup(userBackup()).lines, NOW).phone.lines[0].openDate, "2026-11-13");
   assert.equal(normalizeState({ events: [], phone }).phone.lines.length, 2);
 });
 
 test("a phone backup imported into an empty tab gets corrections; a deleted line comes back under a new id", () => {
   const fresh = P.importLines({ lines: [], tombstones: {} }, P.parseBackup(userBackup()).lines, 5).phone;
   assert.equal(fresh.lines[0].cautions.includes(OLD_CAUTION), false);
+  assert.deepEqual(fresh.lines.map((l) => [l.openDate, l.cliffMonths]), [["2026-11-12", undefined], ["2026-11-21", 7]]);
   assert.deepEqual(fresh.lines.map((l) => l.id), ["line-1", "line-2-shake"]);
 
   const back = P.importLines({ lines: [], tombstones: { "line-1": 3 } }, P.defaultLines(), 9).phone;

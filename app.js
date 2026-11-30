@@ -578,21 +578,23 @@
 
   function portHtml(line, detail) {
     const p = Phone.portWindow(line, today());
-    if (!p.deadline) {
+    if (!p.openDate) {
       return `
         <div class="port port-missing">
           <p><b>개통일 일자 미입력 (${ymKo(p.openMonth)})</b></p>
-          <p>개통일 일자를 입력하면 7개월째 날짜(정상가 전환일)가 표시돼요. 번호이동은 그 날짜 전에 해야 해요.</p>
+          <p>개통일 일자를 입력하면 오늘 기준 몇 개월째인지${p.cliffMonths ? `와 ${p.cliffMonths}개월째 날짜(정상가 전환일)가` : "가"} 표시돼요.</p>
           ${detail ? `<a class="btn btn-ghost btn-sm" href="${hashOf({ tab: "phone", lineId: line.id, view: "edit" })}" data-go>개통일 입력</a>` : ""}
         </div>`;
     }
+    const age = p.months < 0 ? `개통까지 D-${1 - p.day}` : `오늘 기준 ${p.months}개월째 (${p.day}일째)`;
+    const openRow = `<p class="port-row"><span>개통일</span><b>${dot(p.openDate)}</b><em>${age}</em></p>`;
+    if (!p.deadline) return `<div class="port port-plain">${openRow}</div>`;
     const passed = p.daysLeft <= 0;
-    const age = p.months < 0 ? `개통까지 D-${-p.days}` : `오늘 기준 ${p.months}개월째 (${p.days}일 경과)`;
     return `
       <div class="port${passed ? " is-passed" : ""}">
-        <p class="port-row"><span>개통일</span><b>${dot(p.openDate)}</b><em>${age}</em></p>
-        <p class="port-row"><span>7개월째</span><b>${dot(p.deadline)}</b><em>${passed ? "지남" : `D-${p.daysLeft}`}</em></p>
-        <p class="port-note">${passed ? "7개월째가 지나 정상가 요금이 나올 수 있어요." : `${dot(p.deadline)} 전에 번호이동해야 해요 (그날부터 정상가).`}</p>
+        ${openRow}
+        <p class="port-row"><span>${p.cliffMonths}개월째</span><b>${dot(p.deadline)}</b><em>${passed ? "지남" : `D-${p.daysLeft}`}</em></p>
+        <p class="port-note">${passed ? `${p.cliffMonths}개월째가 지나 정상가 요금이 나올 수 있어요.` : `${dot(p.deadline)}부터 정상가 → 그 전에 번호이동해야 해요.`}</p>
       </div>`;
   }
 
@@ -782,7 +784,7 @@
 
     return `
       <section class="pcard">
-        <h2>개통일 · 번호이동</h2>
+        <h2>${Number(line.cliffMonths) > 0 ? "개통일 · 번호이동" : "개통일"}</h2>
         ${portHtml(line, true)}
       </section>
       ${periodHtml}
@@ -881,7 +883,8 @@
             <label class="pfield"><span>개통일 (연-월-일)</span><input name="openDate" type="date" value="${esc(v.openDate || "")}"></label>
             <label class="pfield"><span>개통월 (일자를 모를 때만)</span><input name="openMonth" type="month" value="${esc(v.openMonth || "")}"></label>
           </div>
-          <p class="help">개통일을 넣으면 오늘 기준 몇 개월째인지와 7개월째 날짜(이 날짜 전에 번호이동)가 표시돼요.</p>
+          <label class="pfield"><span>정상가 전환 (개통 후 몇 개월째부터 비싼 요금, 비우면 없음)</span><input name="cliffMonths" type="number" inputmode="numeric" min="1" max="60" placeholder="예: 7" value="${esc(v.cliffMonths || "")}"></label>
+          <p class="help">개통일을 넣으면 오늘 기준 몇 개월째인지 표시돼요. 정상가 전환 개월 수도 넣으면 그 날짜와 "그 전에 번호이동" 안내가 나와요.</p>
           <div class="grid2">
             <label class="pfield"><span>이벤트 종료일 (비우면 마지막 리워드 달 말일)</span><input name="eventEnd" type="date" value="${esc(v.eventEnd || "")}"></label>
             <label class="pfield"><span>종료일 메모</span><input name="eventEndNote" placeholder="예: 번호이동 마감" value="${esc(v.eventEndNote || "")}"></label>
@@ -931,6 +934,7 @@
     line.eventEndNote = String(fd.get("eventEndNote") || "").trim();
     line.openNote = String(fd.get("openNote") || "").trim();
     line.plan = String(fd.get("plan") || "").trim();
+    line.cliffMonths = Number(fd.get("cliffMonths")) || 0;
     line.fee = Number(fd.get("fee")) || 0;
     line.feeDiscount = Number(fd.get("feeDiscount")) || 0;
     line.memo = String(fd.get("memo") || "").trim();

@@ -6,7 +6,6 @@
   const Defaults = inNode ? require("./phone-defaults.js") : root.PhoneDefaults;
 
   const VERSION = 6;
-  const PORT_MONTHS = 7;
   const MEMBERSHIP_START = "2026-11";
   const MEMBERSHIP_COUNT = 8;
 
@@ -51,17 +50,22 @@
     return k;
   }
 
-  /** 개통 7개월째(정상가 전환) date: 번호이동 must happen before it. `deadline` is null until openDate has a day. */
+  /**
+   * Months since 개통 and, for a line with `cliffMonths` (months after openDate when the 정상가 applies), the date
+   * 번호이동 must happen before. `day` counts the open date as day 1. `deadline` is null without openDate or cliffMonths.
+   */
   function portWindow(line, today) {
-    if (!line.openDate) return { openDate: "", openMonth: line.openMonth || "", deadline: null };
-    const deadline = addMonthsToDate(line.openDate, PORT_MONTHS);
+    const cliff = Number(line.cliffMonths) || 0;
+    if (!line.openDate) return { openDate: "", openMonth: line.openMonth || "", cliffMonths: cliff, deadline: null };
+    const deadline = cliff > 0 ? addMonthsToDate(line.openDate, cliff) : null;
     return {
       openDate: line.openDate,
       openMonth: line.openDate.slice(0, 7),
       months: monthsElapsed(line.openDate, today),
-      days: dayNum(today) - dayNum(line.openDate),
+      day: dayNum(today) - dayNum(line.openDate) + 1,
+      cliffMonths: cliff,
       deadline,
-      daysLeft: dayNum(deadline) - dayNum(today),
+      daysLeft: deadline ? dayNum(deadline) - dayNum(today) : null,
     };
   }
 
@@ -219,8 +223,17 @@
     if (line && !line.eventEnd) { line.eventEnd = "2027-06-20"; line.eventEndNote = "번호이동 마감 · 06.21 정상가 전환 전"; }
   }
 
-  /** v6: the documented content corrections in phone-defaults.js. Idempotent. */
-  function applyCorrections(lines) {
+  const isEmpty = (v) => v == null || v === "";
+
+  function fillMissing(line, now) {
+    const fills = {};
+    Defaults.corrections
+      .filter((c) => c.fill && c.line === line.id)
+      .forEach((c) => Object.entries(c.fill).forEach(([key, value]) => isEmpty(line[key]) && (fills[key] = value)));
+    return Object.keys(fills).length ? Object.assign({}, line, fills, now ? { updatedAt: now } : {}) : line;
+  }
+
+  function correctCautions(lines) {
     for (const c of Defaults.corrections) {
       const line = lines.find((l) => l.id === c.line);
       if (!line) continue;
@@ -234,12 +247,17 @@
     return lines;
   }
 
+  /** v6: the documented corrections in phone-defaults.js. Idempotent; `fill` only sets fields that are empty. */
+  function applyCorrections(lines) {
+    return correctCautions(lines).map((line) => fillMissing(line));
+  }
+
   function migrate(s) {
     const from = Number(s.version) || 1;
     if (from < 2) migrateV2(s);
     if (from < 4) migrateV4(s);
     if (from < 5) migrateV5(s);
-    if (from < 6) applyCorrections(s.lines);
+    if (from < 6) correctCautions(s.lines);
     s.version = VERSION;
     return from;
   }
@@ -266,6 +284,7 @@
    * Adds or updates `incoming` lines (a backup or the defaults) in `phone`. The incoming copy wins every field it has,
    * including received/cashed; groups and items only in the existing line are kept. Lines match by id, then number.
    * A line whose id was deleted comes back under a new id so the old tombstone keeps deleting the old copy elsewhere.
+   * Correction `fill`s (e.g. 우리WON openDate) run after the merge, so they never replace a value already on this device.
    */
   function importLines(phone, incoming, now) {
     const tombstones = Object.assign({}, phone.tombstones);
@@ -293,7 +312,7 @@
       lines[at] = Object.assign({}, base, src, { id: base.id, groups, items, updatedAt: now });
       updated++;
     }
-    return { phone: { lines, tombstones }, added, updated };
+    return { phone: { lines: lines.map((line) => fillMissing(line, now)), tombstones }, added, updated };
   }
 
   const lineName = (line) => line.carrier || line.number || "회선";
@@ -338,7 +357,6 @@
 
   const api = {
     VERSION,
-    PORT_MONTHS,
     seoulToday,
     addMonths,
     addMonthsToDate,
