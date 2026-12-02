@@ -24,27 +24,7 @@
   --safe-l: env(safe-area-inset-left, 0px);
   --tabbar-h: 58px;
   --gold: #f2b01e;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1218;
-    --card: #191d26;
-    --text: #eef1f7;
-    --sub: #aab2c2;
-    --muted: #7c8495;
-    --line: #2a303c;
-    --primary: #6b8cff;
-    --primary-soft: #1f2a4d;
-    --ok: #35c98d;
-    --ok-soft: #133528;
-    --warn: #ffab3d;
-    --warn-soft: #3a2a12;
-    --danger: #ff6b6f;
-    --danger-soft: #3b1a1c;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .3);
-  }
+  color-scheme: light;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
