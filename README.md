@@ -14,6 +14,7 @@ A mobile-first PWA for tracking bank/securities promotion events as step-by-step
   - **백업 가져오기**는 핸드폰 리워드 앱의 백업 JSON(`phone-reward-tracker-v1`, version 1~5)을 받아 그 앱의 v2~v5 마이그레이션과 아래 정정(v6)을 돌린 뒤 합칩니다. 같은 회선(id, 없으면 번호)은 백업 값이 이깁니다(받음·현금전환 포함). 백업에 없는 회선·항목은 남습니다. **백업 내보내기**는 같은 형식(version 6)입니다.
   - 회선이 없을 때만 **기본 회선 2개 불러오기** 버튼이 보입니다(확인 후 추가). 자동으로 넣지 않습니다. 내용은 `phone-defaults.js`의 `source`(앱의 seed + v4/v5 마이그레이션 결과 그대로)에 `corrections`를 적용한 것입니다: 우리WON 개통일 2026-11-12, 우리WON 번호이동 주의사항을 실제 계획으로 교체, 요금·꿀머니 주의사항 2개, 봇 확인 주의사항 3개, 쉐이크 `cliffMonths: 7`. 개통일·`cliffMonths` 같은 `fill`은 값이 비어 있을 때만 채워서, 기기에서 입력한 값을 덮지 않습니다.
 - **월별 보상**: 이벤트의 금액형 리워드와 핸드폰 항목을 받는 달별로 `받은 / 예상`으로 합치고, 달마다 이벤트·회선별 내역을 보여 줍니다. 이번 달(Asia/Seoul)을 강조합니다. 0/0인 달은 뺍니다.
+  - 각 리워드(이벤트 단계·회선 항목)를 누르면 해당 이벤트 상세 또는 회선 상세로 이동해 그 단계·항목으로 스크롤하고 잠깐 강조합니다(접힌 그룹은 펼침). ‹ 뒤로는 월별 보상으로 돌아옵니다.
   - 핸드폰: 항목의 `month`, 제외한 그룹은 빼고, 불확실 그룹은 앱의 `확정/최대`처럼 예상(확정) 대신 `불확실`로 따로 셉니다. 받은 = 받음 체크.
   - 달: 시점(없으면 제목)의 첫 `월/일`. `11/30까지` 같은 마감일은 건너뜁니다. 날짜가 없으면 **월 미정**.
   - 연도: 이벤트의 첫 날짜를 오늘 기준 9개월 전~2개월 후 사이 해로 두고, 그 뒤 날짜는 그 달부터 12개월 안에 놓습니다 (12/16 → 1/16 → … → 11/16 이면 마지막은 다음 해 11월).
@@ -86,7 +87,7 @@ python3 -m http.server 8000   # http://localhost:8000
 | `manifest.json` | 웹 앱 매니페스트 |
 
 서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다.
-캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v6`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
+캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v7`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
 **폰에서 새 버전 받기:** 온라인에서 앱을 열면 새 서비스 워커가 설치되고 화면이 한 번 자동으로 새로고침됩니다. 안 바뀌었으면 앱을 완전히 닫았다가 다시 여세요.
 
 The service worker is network-first; the cache is only an offline fallback. `CACHE_NAME` is versioned and old caches (including the unversioned `event-tracker`) are removed on activate. Open the app online once (it reloads itself when the new worker takes over), or close and reopen it.

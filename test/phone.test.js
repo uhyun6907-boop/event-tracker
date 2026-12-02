@@ -124,11 +124,24 @@ test("monthly board combines events and phone, skips excluded groups, keeps 불�
     "2027-06": [0, 20000, 0],
   });
   assert.deepEqual(rows.filter((r) => r.current).map((r) => r.month), ["2026-12"]);
-  assert.deepEqual(rows[1].sources, [
+  assert.deepEqual(rows[1].sources.map(({ entries, ...s }) => s), [
     { kind: "event", name: "신한 SOL", received: 10000, expected: 10000, uncertain: 0 },
     { kind: "phone", name: "우리WON모바일", received: 0, expected: 5000, uncertain: 0 },
     { kind: "phone", name: "쉐이크모바일 (KT망)", received: 0, expected: 5000, uncertain: 0 },
   ]);
+  const [sol, won] = rows[1].sources;
+  assert.deepEqual(sol.entries, [
+    { eventId: events[0].id, stepId: events[0].steps[0].id, title: "1만원 혜택 수령", received: 10000, expected: 10000, uncertain: 0 },
+  ]);
+  const wonItem = lines[0].items.find((i) => i.month === "2026-12");
+  assert.deepEqual(won.entries, [
+    { lineId: lines[0].id, groupId: wonItem.groupId, itemId: wonItem.id, title: wonItem.name, received: 0, expected: 5000, uncertain: 0 },
+  ]);
+  rows.forEach((r) =>
+    r.sources.forEach((s) =>
+      ["received", "expected", "uncertain"].forEach((k) => assert.equal(s.entries.reduce((n, e) => n + e[k], 0), s[k], `${r.month} ${s.name} ${k}`))
+    )
+  );
   assert.equal(rows.reduce((s, r) => s + r.expected, 0) - 10000, P.totals(lines[0]).confirmed + P.totals(lines[1]).confirmed);
 
   lines[1].groups.find((g) => g.id === "g-shake-open-2").excluded = false;

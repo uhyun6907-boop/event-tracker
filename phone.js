@@ -327,7 +327,8 @@
   /**
    * Monthly 받은 / 예상 for events and phone lines. Phone items in excluded groups are skipped; items in uncertain groups
    * count toward `uncertain` (the phone app's 최대) instead of `expected` (확정), and toward `received` once received.
-   * Rows: { month: "YYYY-MM" | null, current, received, expected, uncertain, sources: [{ kind, name, ... }] }, all-zero months omitted.
+   * Rows: { month: "YYYY-MM" | null, current, received, expected, uncertain, sources: [{ kind, name, ..., entries }] }, all-zero months omitted.
+   * Entries are the single rewards behind a source: event { eventId, stepId, title, ... } or phone { lineId, groupId, itemId, title, ... }.
    */
   function monthlyBoard(events, lines, today) {
     const cur = today.slice(0, 7);
@@ -341,16 +342,27 @@
       const r = row(m.year == null ? null : `${m.year}-${pad(m.month)}`);
       r.received += m.received;
       r.expected += m.expected;
-      m.sources.forEach((s) => r.sources.push({ kind: "event", name: s.name, received: s.received, expected: s.expected, uncertain: 0 }));
+      m.sources.forEach((s) =>
+        r.sources.push({
+          kind: "event",
+          name: s.name,
+          received: s.received,
+          expected: s.expected,
+          uncertain: 0,
+          entries: s.entries.map((e) => Object.assign({ uncertain: 0 }, e)),
+        })
+      );
     });
     lines.forEach((line) => {
       activeItems(line).forEach((it) => {
         const r = row(it.month || null);
         const key = "line:" + line.id;
         let source = r.sources.find((s) => s.key === key);
-        if (!source) r.sources.push((source = { kind: "phone", key, name: lineName(line), received: 0, expected: 0, uncertain: 0 }));
+        if (!source) r.sources.push((source = { kind: "phone", key, name: lineName(line), received: 0, expected: 0, uncertain: 0, entries: [] }));
         const field = groupOf(line, it).uncertain ? "uncertain" : "expected";
-        [r, source].forEach((x) => {
+        const entry = { lineId: line.id, groupId: it.groupId, itemId: it.id, title: it.name, received: 0, expected: 0, uncertain: 0 };
+        source.entries.push(entry);
+        [r, source, entry].forEach((x) => {
           x[field] += it.amount;
           if (it.received) x.received += it.amount;
         });

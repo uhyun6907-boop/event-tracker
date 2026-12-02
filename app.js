@@ -469,7 +469,7 @@
     if (s.reward.trim()) meta.push(`<span class="step-reward"><span class="visually-hidden">리워드 </span>${esc(s.reward)}</span>`);
     if (s.timing.trim()) meta.push(`<span class="step-timing"><span class="visually-hidden">시점 </span>${esc(s.timing)}</span>`);
     return `
-      <li class="step${s.done ? " is-done" : ""}">
+      <li class="step${s.done ? " is-done" : ""}" id="step-${esc(s.id)}">
         <label class="check">
           <input type="checkbox" id="${titleId}-c" ${s.done ? "checked" : ""} data-toggle="${esc(s.id)}" data-focus="chk:${esc(s.id)}" aria-labelledby="${titleId}" aria-describedby="${titleId}-n">
           <span class="check-box">${ICONS.check}</span>
@@ -672,7 +672,7 @@
   function itemRow(g, it, where) {
     const focus = (kind) => `data-focus="${kind}:${where}:${esc(it.id)}"`;
     return `
-        <div class="item ${it.received ? "got" : ""}">
+        <div class="item ${it.received ? "got" : ""}"${where === "g" ? ` id="phone-item-${esc(it.id)}"` : ""}>
           <div class="iname"><b>${esc(it.name)}</b><span>${ymLabel(it.month)}${it.when ? " · " + esc(it.when) : ""} · ${won(it.amount)}</span></div>
           <div class="checks">
             <label class="chk"><input type="checkbox" data-act="recv" data-item="${esc(it.id)}" ${focus("recv")} ${it.received ? "checked" : ""} ${g.excluded ? "disabled" : ""}><em>받음</em></label>
@@ -1081,6 +1081,12 @@
         <span>받은</span><span class="money">${formatWon(x.received)}</span>
         <span class="money-total">/ 예상 ${formatWon(x.expected)}${x.uncertain ? ` · 불확실 +${formatWon(x.uncertain)}` : ""}</span>
       </span>`;
+    const entry = (e) => {
+      const target = e.itemId
+        ? `href="${hashOf({ tab: "phone", lineId: e.lineId, view: "detail" })}" data-reveal="phone-item-${esc(e.itemId)}" data-open-group="${esc(e.lineId + ":" + e.groupId)}"`
+        : `href="${hashOf({ tab: "events", eventId: e.eventId })}" data-reveal="step-${esc(e.stepId)}"`;
+      return `<li><a class="month-entry" ${target} data-go><span class="entry-title">${esc(e.title)}</span>${amounts(e)}${chevron}</a></li>`;
+    };
     const list = rows
       .map(
         (r) => `
@@ -1092,7 +1098,11 @@
             <ul class="month-sources">
               ${r.sources
                 .map(
-                  (s) => `<li><span class="source-name"><span class="source-kind">${s.kind === "phone" ? "핸드폰" : "이벤트"}</span>${esc(s.name)}</span>${amounts(s)}</li>`
+                  (s) => `
+                <li>
+                  <div class="source-head"><span class="source-name"><span class="source-kind">${s.kind === "phone" ? "핸드폰" : "이벤트"}</span>${esc(s.name)}</span>${amounts(s)}</div>
+                  <ul class="month-entries">${s.entries.map(entry).join("")}</ul>
+                </li>`
                 )
                 .join("")}
             </ul>
@@ -1159,6 +1169,18 @@
       const target = document.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
       if (target) target.focus({ preventScroll: true });
     }
+    if (pendingReveal) requestAnimationFrame(revealPending);
+  }
+
+  let pendingReveal = null;
+
+  function revealPending() {
+    const el = pendingReveal && document.getElementById(pendingReveal);
+    pendingReveal = null;
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1600);
   }
 
   function renderView(v) {
@@ -1191,12 +1213,13 @@
   function goBack() {
     const parent = parentOf(currentView());
     if (!parent) return;
-    const parentHash = hashOf(parent);
-    if (history.state && hashOf(parseRoute(history.state.from || "")) === parentHash) {
+    const from = history.state ? hashOf(parseRoute(history.state.from || "")) : null;
+    const backHash = from === "#/monthly" ? from : hashOf(parent);
+    if (from === backHash) {
       history.back();
       return;
     }
-    go(parentHash, { replace: true });
+    go(backHash, { replace: true });
   }
 
   window.addEventListener("hashchange", () => {
@@ -1558,8 +1581,13 @@
     const link = e.target.closest("a[data-go]");
     if (link) {
       e.preventDefault();
-      if (link.hasAttribute("data-back")) goBack();
-      else go(link.getAttribute("href"), { focusMain: link.classList.contains("line-card") });
+      if (link.hasAttribute("data-back")) {
+        goBack();
+        return;
+      }
+      if (link.dataset.openGroup) openGroups.add(link.dataset.openGroup);
+      pendingReveal = link.dataset.reveal || null;
+      go(link.getAttribute("href"), { focusMain: link.classList.contains("line-card") });
       return;
     }
 

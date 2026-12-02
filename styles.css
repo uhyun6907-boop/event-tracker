@@ -290,8 +290,15 @@ a { color: var(--primary); }
 .month-row.is-current + .month-row { border-top-color: transparent; }
 .month-row.is-current .month-name { color: var(--primary); }
 .month-sources { margin: 6px 0 0; padding: 0; list-style: none; }
-.month-sources li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; color: var(--sub); }
+.month-sources > li + li { margin-top: 4px; }
+.source-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; color: var(--sub); }
 .month-sources .money-line .money { font-size: 13px; }
+.month-entries { margin: 0 0 0 8px; padding: 0 0 0 8px; list-style: none; border-left: 2px solid var(--line); }
+.month-entry { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 0; color: var(--text); font-size: 13px; text-decoration: none; cursor: pointer; }
+.month-entry .entry-title { flex: 1; min-width: 0; font-weight: 600; }
+.month-entry .money-line { flex: none; max-width: 55%; }
+.month-entry .chev { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.month-entry:active { opacity: .6; }
 .source-name { min-width: 0; }
 .source-kind { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 5px; background: var(--bg); color: var(--muted); font-size: 11px; font-weight: 700; }
 
@@ -634,6 +641,11 @@ body.modal-open { overflow: hidden; }
   .btn-add { width: 40px; padding: 0; }
   .app-title { font-size: 17px; }
   .summary-value { font-size: 26px; }
+}
+
+.flash { animation: flash 1.5s ease-out; }
+@keyframes flash {
+  0%, 40% { background: var(--primary-soft); box-shadow: 0 0 0 6px var(--primary-soft); }
 }
 
 @media (prefers-reduced-motion: reduce) {

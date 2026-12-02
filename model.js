@@ -350,21 +350,23 @@
   }
 
   /**
-   * Won rewards per payout month: [{ year, month, expected, received, sources: [{ name, expected, received }] }], sorted, undated ({ year: null, month: null }) last.
+   * Won rewards per payout month: [{ year, month, expected, received, sources: [{ name, expected, received, entries: [{ eventId, stepId, title, expected, received }] }] }],
+   * sorted, undated ({ year: null, month: null }) last.
    * Month: first M/D in timing (else title) that is not an "M/D까지" deadline.
    * Year: an event's first date falls within the 12 months from ANCHOR_MONTHS_BACK before `today`; later dates fall within the 12 months from there.
    * Received: the step is done and is a receive step (수령/받기/확인), not the action that earns the money.
    */
   function monthlyRewards(events, today) {
     const totals = new Map();
-    const add = (key, name, won, received) => {
+    const add = (key, ev, step, won, received) => {
       const t = totals.get(key) || { expected: 0, received: 0, sources: [] };
-      let source = t.sources.find((x) => x.name === name);
-      if (!source) t.sources.push((source = { name, expected: 0, received: 0 }));
+      let source = t.sources.find((x) => x.name === ev.name);
+      if (!source) t.sources.push((source = { name: ev.name, expected: 0, received: 0, entries: [] }));
       [t, source].forEach((x) => {
         x.expected += won;
         if (received) x.received += won;
       });
+      source.entries.push({ eventId: ev.id, stepId: step.id, title: step.title, expected: won, received: received ? won : 0 });
       totals.set(key, t);
     };
     events.forEach((ev) => {
@@ -374,7 +376,7 @@
         const won = parseWon(s.reward);
         if (won == null) return;
         const month = payoutMonth(s);
-        add(month ? firstIndexFrom(anchor, month) : null, ev.name, won, s.done && RECEIVE_STEP.test(s.title));
+        add(month ? firstIndexFrom(anchor, month) : null, ev, s, won, s.done && RECEIVE_STEP.test(s.title));
       });
     });
     return Array.from(totals, ([index, t]) =>
