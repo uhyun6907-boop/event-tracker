@@ -1087,6 +1087,22 @@
         : `href="${hashOf({ tab: "events", eventId: e.eventId })}" data-reveal="step-${esc(e.stepId)}"`;
       return `<li><a class="month-entry" ${target} data-go><span class="entry-title">${esc(e.title)}</span>${amounts(e)}${chevron}</a></li>`;
     };
+    const netClass = (net) => (net < 0 ? "neg" : "ok");
+    const costEntry = (c) => `
+      <li><a class="month-entry cost-entry${c.fee ? "" : " is-free"}" href="${hashOf({ tab: "phone", lineId: c.lineId, view: "detail" })}" data-go>
+        <span class="entry-title">${esc(c.name)}${c.plan ? `<small>${esc(c.plan)}</small>` : ""}</span>
+        <span class="money-line"><span class="money is-cost">${formatWon(c.fee)}</span></span>${chevron}
+      </a></li>`;
+    const costBlock = (r) =>
+      r.costs.length
+        ? `
+                <li>
+                  <div class="source-head"><span class="source-name"><span class="source-kind">요금</span>핸드폰 요금제</span><span class="money-line"><span>비용</span><span class="money is-cost">${formatWon(r.cost)}</span></span></div>
+                  <ul class="month-entries">${r.costs.map(costEntry).join("")}</ul>
+                </li>`
+        : "";
+    const hasCosts = rows.some((r) => r.costs.length);
+    const totalNet = sum("expected") - sum("cost");
     const list = rows
       .map(
         (r) => `
@@ -1095,6 +1111,7 @@
               <span class="month-name">${r.month == null ? "월 미정" : ymKo(r.month)}${r.current ? '<small class="month-now">이번 달</small>' : ""}</span>
               ${amounts(r)}
             </div>
+            ${r.costs.length ? `<p class="month-net">비용 <b>${formatWon(r.cost)}</b> · 순수익 <b class="${netClass(r.net)}">${formatWon(r.net)}</b></p>` : ""}
             <ul class="month-sources">
               ${r.sources
                 .map(
@@ -1105,6 +1122,7 @@
                 </li>`
                 )
                 .join("")}
+              ${costBlock(r)}
             </ul>
           </li>`
       )
@@ -1118,11 +1136,13 @@
         <dl class="summary-counts">
           <div><dt>예상</dt><dd>${formatWon(sum("expected"))}</dd></div>
           ${sum("uncertain") ? `<div><dt>불확실</dt><dd>+${formatWon(sum("uncertain"))}</dd></div>` : ""}
+          ${hasCosts ? `<div><dt>비용</dt><dd>${formatWon(sum("cost"))}</dd></div>
+          <div class="summary-net"><dt>순수익</dt><dd class="${netClass(totalNet)}">${formatWon(totalNet)}</dd></div>` : ""}
         </dl>
       </section>
       <p class="section-title">월별 보상 · 받는 달 기준</p>
       <ul class="month-list">${list}</ul>
-      <p class="foot">이벤트: 금액형 리워드, 받은 = 체크한 받는 단계(수령·받기·확인).<br>핸드폰: 항목의 입금 월, 제외한 항목은 빠지고 불확실 항목은 예상(확정) 대신 불확실로 따로 셉니다.</p>`;
+      <p class="foot">이벤트: 금액형 리워드, 받은 = 체크한 받는 단계(수령·받기·확인).<br>핸드폰: 항목의 입금 월, 제외한 항목은 빠지고 불확실 항목은 예상(확정) 대신 불확실로 따로 셉니다.<br>비용: 핸드폰 월 요금을 개통월~마지막 활성 리워드 달에 매달 넣습니다(핸드폰 탭 총요금과 같음). 순수익 = 예상 − 비용(불확실은 넣지 않음).</p>`;
   }
 
   const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상" };

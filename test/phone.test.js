@@ -261,3 +261,62 @@ test("a device's stored lines keep their numbers and checks on load, sync and ba
   }
   assert.deepEqual(P.defaultLines().map((l) => [l.id, l.number]), [["line-1", "010-0000-0001"], ["line-2-shake", "010-0000-0002"]]);
 });
+
+const costsOf = (rows, lineId) => rows.flatMap((r) => r.costs.filter((c) => c.lineId === lineId).map((c) => [r.month, c.fee]));
+
+test("monthly board bills each line's fee over the same months as the phone tab's 총요금", () => {
+  const lines = P.defaultLines();
+  const rows = P.monthlyBoard([], lines, "2026-12-05");
+  const [won, shake] = lines;
+  const months = ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06"];
+  assert.deepEqual(costsOf(rows, won.id), months.map((m) => [m, 2100]));
+  assert.deepEqual(costsOf(rows, shake.id), months.map((m) => [m, 0]));
+  lines.forEach((line) => assert.equal(costsOf(rows, line.id).reduce((s, [, fee]) => s + fee, 0), P.totals(line).planCost));
+  assert.equal(P.totals(won).planCost, 16800);
+  assert.deepEqual(rows[0].costs, [
+    { lineId: won.id, name: "우리WON모바일", plan: won.plan, fee: 2100 },
+    { lineId: shake.id, name: "쉐이크모바일 (KT망)", plan: shake.plan, fee: 0 },
+  ]);
+  rows.forEach((r) => {
+    assert.equal(r.cost, r.costs.reduce((s, c) => s + c.fee, 0), r.month);
+    assert.equal(r.net, r.expected - r.cost, r.month);
+  });
+  const march = rows.find((r) => r.month === "2027-03");
+  assert.deepEqual([march.expected, march.uncertain, march.cost, march.net], [70000, 10000, 2100, 67900]);
+});
+
+test("monthly board adds a third line's fee only in its own billed months", () => {
+  const third = { id: "l3", carrier: "셋째", plan: "1천원 요금제", fee: 1000, openMonth: "2026-12", groups: [{ id: "g" }, { id: "x", excluded: true }],
+    items: [
+      { id: "a", groupId: "g", name: "a", amount: 3000, month: "2027-04", received: false },
+      { id: "b", groupId: "x", name: "b", amount: 9000, month: "2027-08", received: false },
+    ] };
+  const lines = [...P.defaultLines(), third];
+  const rows = P.monthlyBoard([], lines, "2026-12-05");
+  const byMonth = Object.fromEntries(rows.map((r) => [r.month, r]));
+  assert.equal(byMonth["2026-12"].cost, 3100);
+  assert.equal(byMonth["2026-11"].cost, 2100);
+  assert.equal(byMonth["2027-04"].cost, 3100);
+  assert.deepEqual(byMonth["2027-05"].costs.map((c) => c.lineId), ["line-1", "line-2-shake"]);
+  assert.equal(byMonth["2027-05"].cost, 2100);
+  assert.equal(rows.some((r) => r.month === "2027-08"), false);
+  const sumCosts = rows.reduce((s, r) => s + r.cost, 0);
+  assert.equal(sumCosts, lines.reduce((s, l) => s + P.totals(l).planCost, 0));
+  assert.equal(P.totals(third).planCost, 5000);
+});
+
+test("monthly board keeps a month with only a positive fee, drops one with only 0원 fees, and keeps costs off 월 미정", () => {
+  const line = (id, fee) => ({ id, carrier: id, fee, openMonth: "2026-11", groups: [{ id: "g" }], items: [
+    { id: id + "a", groupId: "g", name: "a", amount: 1000, month: "", received: false },
+    { id: id + "b", groupId: "g", name: "b", amount: 2000, month: "2027-01", received: false },
+  ] });
+  assert.deepEqual(P.monthlyBoard([], [line("free", 0)], "2026-11-30").map((r) => r.month), ["2027-01", null]);
+  const rows = P.monthlyBoard([], [line("paid", 500)], "2026-11-30");
+  assert.deepEqual(rows.map((r) => [r.month, r.expected, r.cost, r.net]), [
+    ["2026-11", 0, 500, -500],
+    ["2026-12", 0, 500, -500],
+    ["2027-01", 2000, 500, 1500],
+    [null, 1000, 0, 1000],
+  ]);
+  assert.deepEqual(rows[3].costs, []);
+});

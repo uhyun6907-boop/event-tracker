@@ -280,6 +280,13 @@ a { color: var(--primary); }
 .month-entry .chev { flex: none; width: 16px; height: 16px; color: var(--muted); }
 .month-entry:active { opacity: .6; }
 .source-name { min-width: 0; }
+.month-net { margin: 2px 0 0; font-size: 12.5px; color: var(--sub); text-align: right; font-variant-numeric: tabular-nums; }
+.month-net b { color: var(--text); }
+.month-net b.ok, .summary-net dd.ok { color: var(--ok); }
+.month-net b.neg, .summary-net dd.neg { color: var(--danger); }
+.cost-entry .entry-title small { display: block; overflow: hidden; color: var(--muted); font-size: 11.5px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.money-line .money.is-cost { color: var(--text); }
+.cost-entry.is-free .money { color: var(--muted); font-weight: 600; }
 .source-kind { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 5px; background: var(--bg); color: var(--muted); font-size: 11px; font-weight: 700; }
 
 .card-list { display: grid; gap: 12px; }

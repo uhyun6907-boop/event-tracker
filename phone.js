@@ -73,14 +73,15 @@
   const activeItems = (line) => line.items.filter((it) => !groupOf(line, it).excluded);
   const isDue = (line, it, cur) => Boolean(it.month) && it.month <= cur && (!it.received || (groupOf(line, it).cash && !it.cashed));
 
-  function planMonths(line) {
-    if (!line.openMonth) return 0;
+  function billedMonths(line) {
+    if (!line.openMonth) return [];
     const last = activeItems(line).reduce((m, it) => (it.month && it.month > m ? it.month : m), "");
-    if (!last || last < line.openMonth) return 0;
-    const [y1, m1] = line.openMonth.split("-").map(Number);
-    const [y2, m2] = last.split("-").map(Number);
-    return (y2 - y1) * 12 + (m2 - m1) + 1;
+    const months = [];
+    for (let m = line.openMonth; m <= last; m = addMonths(m, 1)) months.push(m);
+    return months;
   }
+
+  const planMonths = (line) => billedMonths(line).length;
 
   function totals(line) {
     let confirmed = 0, max = 0, received = 0, cashed = 0, cashTotal = 0, all = 0;
@@ -327,7 +328,10 @@
   /**
    * Monthly 받은 / 예상 for events and phone lines. Phone items in excluded groups are skipped; items in uncertain groups
    * count toward `uncertain` (the phone app's 최대) instead of `expected` (확정), and toward `received` once received.
-   * Rows: { month: "YYYY-MM" | null, current, received, expected, uncertain, sources: [{ kind, name, ..., entries }] }, all-zero months omitted.
+   * Each billed month of a line (see billedMonths) carries its plan fee in `cost` / `costs`, so a line's costs add up to
+   * totals(line).planCost; `net` = expected − cost, leaving `uncertain` out like the phone tab's 확정 − 총요금.
+   * Rows: { month: "YYYY-MM" | null, current, received, expected, uncertain, cost, net, sources: [{ kind, name, ..., entries }],
+   * costs: [{ lineId, name, plan, fee }] }; months with no reward and no positive cost are omitted.
    * Entries are the single rewards behind a source: event { eventId, stepId, title, ... } or phone { lineId, groupId, itemId, title, ... }.
    */
   function monthlyBoard(events, lines, today) {
@@ -335,7 +339,7 @@
     const [year, month] = cur.split("-").map(Number);
     const rows = new Map();
     const row = (key) => {
-      if (!rows.has(key)) rows.set(key, { month: key, current: key === cur, received: 0, expected: 0, uncertain: 0, sources: [] });
+      if (!rows.has(key)) rows.set(key, { month: key, current: key === cur, received: 0, expected: 0, uncertain: 0, cost: 0, sources: [], costs: [] });
       return rows.get(key);
     };
     Model.monthlyRewards(events, { year, month }).forEach((m) => {
@@ -367,10 +371,16 @@
           if (it.received) x.received += it.amount;
         });
       });
+      const fee = Number(line.fee) || 0;
+      billedMonths(line).forEach((m) => {
+        const r = row(m);
+        r.cost += fee;
+        r.costs.push({ lineId: line.id, name: lineName(line), plan: line.plan || "", fee });
+      });
     });
     return Array.from(rows.values())
-      .filter((r) => r.received || r.expected || r.uncertain)
-      .map((r) => Object.assign(r, { sources: r.sources.map(({ key, ...s }) => s) }))
+      .filter((r) => r.received || r.expected || r.uncertain || r.cost > 0)
+      .map((r) => Object.assign(r, { net: r.expected - r.cost, sources: r.sources.map(({ key, ...s }) => s) }))
       .sort((a, b) => (a.month == null) - (b.month == null) || String(a.month).localeCompare(String(b.month)));
   }
 
