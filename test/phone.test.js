@@ -16,7 +16,8 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 test("in-app default source is the phone app's v5 JSON, field for field", () => {
   assert.deepEqual(Defaults.source, fixture);
-  if (fs.existsSync(SYNC_COPY)) assert.deepEqual(Defaults.source, JSON.parse(fs.readFileSync(SYNC_COPY, "utf8")));
+  const withoutNumbers = (s) => Object.assign({}, s, { lines: s.lines.map(({ number, ...line }) => line) });
+  if (fs.existsSync(SYNC_COPY)) assert.deepEqual(withoutNumbers(Defaults.source), withoutNumbers(JSON.parse(fs.readFileSync(SYNC_COPY, "utf8"))));
 });
 
 test("default lines equal the JSON except the documented deltas", () => {
@@ -236,4 +237,27 @@ test("parseBackup rejects files that are not phone backups", () => {
   assert.throws(() => P.parseBackup(JSON.stringify({ events: [] })));
   assert.throws(() => P.parseBackup(JSON.stringify({ lines: [{ id: "x" }] })));
   assert.throws(() => P.parseBackup("not json"));
+});
+
+test("a device's stored lines keep their numbers and checks on load, sync and backup re-import; defaults are placeholders", () => {
+  const stored = clone(fixture.lines).map((line, i) =>
+    Object.assign(line, { number: `010-9999-000${i + 1}`, memo: `내 메모 ${i + 1}`, openDate: `2026-11-0${i + 1}`, updatedAt: 1000 })
+  );
+  stored[0].items[0].received = true;
+  stored[0].items[0].cashed = true;
+  stored[1].items[1].received = true;
+  const expected = clone(stored);
+  const saved = JSON.stringify({ events: [], tombstones: {}, phone: { lines: stored, tombstones: {} } });
+
+  const loaded = normalizeState(JSON.parse(saved));
+  const synced = mergeStates(loaded, normalizeState(JSON.parse(saved)));
+  const corrected = P.applyCorrections(clone(loaded.phone.lines));
+  const reimported = P.parseBackup(JSON.stringify({ version: P.VERSION, lines: loaded.phone.lines })).lines;
+  const migratedFromV5 = P.parseBackup(JSON.stringify({ version: 5, lines: clone(stored) })).lines;
+
+  for (const lines of [loaded.phone.lines, synced.phone.lines, corrected, reimported, migratedFromV5]) {
+    assert.deepEqual(lines.map((l) => [l.id, l.number, l.memo, l.openDate]), expected.map((l) => [l.id, l.number, l.memo, l.openDate]));
+    assert.deepEqual(lines.map((l) => l.items.map((it) => [it.id, it.received, it.cashed])), expected.map((l) => l.items.map((it) => [it.id, it.received, it.cashed])));
+  }
+  assert.deepEqual(P.defaultLines().map((l) => [l.id, l.number]), [["line-1", "010-0000-0001"], ["line-2-shake", "010-0000-0002"]]);
 });

@@ -8,7 +8,7 @@
       "lines": [
         {
           "id": "line-1",
-          "number": "***REMOVED-B***",
+          "number": "010-0000-0001",
           "carrier": "우리WON모바일",
           "openMonth": "2026-11",
           "openNote": "친구추천",
@@ -199,7 +199,7 @@
         },
         {
           "id": "line-2-shake",
-          "number": "***REMOVED-A***",
+          "number": "010-0000-0002",
           "carrier": "쉐이크모바일 (KT망)",
           "openMonth": "2026-11",
           "openNote": "블프 전야제 이벤트 (체감가 0원)",
