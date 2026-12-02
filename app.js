@@ -758,7 +758,7 @@
     const dueHtml = due.length
       ? `
       <section class="pcard due">
-        <h2>지금 체크할 항목</h2>
+        <h2>지금 체크할 항목 <span class="due-count-badge">${due.length}</span></h2>
         ${due.map((it) => itemRow(groupOf(it), it, "due")).join("")}
       </section>`
       : "";

@@ -715,7 +715,8 @@ body.modal-open .tabbar { visibility: hidden; }
 .kv b.ok { color: var(--ok); }
 .next { margin-top: 10px; font-size: 13px; color: var(--sub); }
 .next b { color: var(--text); }
-.next.due-count b { color: var(--warn); }
+.next.due-count { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border-radius: 99px; background: var(--warn-soft); color: var(--text); font-weight: 700; }
+.next.due-count b { color: var(--warn); font-size: 15px; }
 .profit-line { margin-top: 8px; font-size: 13px; color: var(--sub); }
 .profit-line b { color: var(--text); }
 .profit-line b.ok, .total.net b { color: var(--ok); }
@@ -745,8 +746,10 @@ body.modal-open .tabbar { visibility: hidden; }
 .info-grid dd { margin: 0; font-weight: 600; }
 .fee-main { font-weight: 800; }
 .fee-alt { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); font-size: 13px; font-weight: 700; }
-.pcard.due { border: 1.5px solid var(--primary); }
-.pcard.due h2 { color: var(--primary); }
+.pcard.due { border: 2px solid var(--primary); }
+.pcard.due h2 { display: flex; align-items: center; gap: 8px; }
+.due-count-badge { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 14px; font-weight: 800; }
+.pcard.due .item { margin-top: 8px; padding: 6px 6px 6px 12px; border-top: 0; border-radius: 12px; background: var(--bg); }
 .memo { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg); color: var(--sub); font-size: 14px; white-space: pre-wrap; }
 
 .totals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -830,23 +833,24 @@ details.group.excluded > summary .gtitle b { text-decoration: line-through; colo
 .caution ul { margin: 0; padding-left: 20px; }
 .caution li { margin: 4px 0; font-weight: 600; }
 
-.period { border: 1.5px solid var(--primary); background: var(--primary-soft); }
-.period h2 { color: var(--primary); }
+.period { background: var(--bg); box-shadow: none; border: 1px solid var(--line); }
+.period h2 { font-size: 15px; color: var(--sub); }
 .period-range { display: flex; align-items: center; gap: 10px; }
-.period-range > div { flex: 1; padding: 10px 12px; border-radius: 12px; background: var(--card); }
+.period-range > div { flex: 1; }
 .period-range span { display: block; font-size: 12px; font-weight: 600; color: var(--sub); }
-.period-range b { font-size: 19px; letter-spacing: -.4px; }
-.period-range i { font-style: normal; font-weight: 800; color: var(--primary); }
-.period-status { margin: 12px 0 8px; font-size: 18px; font-weight: 800; color: var(--primary); }
-.period-status small { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--sub); }
+.period-range b { font-size: 17px; font-weight: 700; letter-spacing: -.3px; }
+.period-range i { font-style: normal; color: var(--muted); }
+.period-status { margin: 12px 0 0; font-size: 15px; font-weight: 700; }
+.period-status small { margin-left: 8px; font-size: 13px; font-weight: 500; color: var(--sub); }
+.period .bar { height: 4px; margin-top: 8px; }
+.period .bar > i { background: var(--muted); }
 .period-note { margin-top: 8px; font-size: 13px; color: var(--sub); }
-.period.ended { border-color: var(--line); background: var(--card); }
-.period.ended h2, .period.ended .period-status { color: var(--muted); }
-.period-mini { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 2px; padding: 8px 10px; border-radius: 10px; background: var(--primary-soft); font-size: 14px; }
-.period-mini b { color: var(--text); }
-.period-mini span { color: var(--primary); font-weight: 800; font-size: 13px; }
-.period-mini.ended { background: var(--bg); }
-.period-mini.ended span { color: var(--muted); }
+.period.ended { border-color: transparent; }
+.period.ended .period-range b, .period.ended .period-status { color: var(--muted); font-weight: 600; }
+.period-mini { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 2px; font-size: 13px; color: var(--sub); }
+.period-mini b { font-weight: 600; color: var(--text); }
+.period-mini span { font-weight: 600; }
+.period-mini.ended, .period-mini.ended b { color: var(--muted); }
 
 .pfield { display: block; margin-bottom: 12px; }
 .pfield > span { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--sub); }
