@@ -1076,56 +1076,48 @@
         </section>`;
     }
     const sum = (key) => rows.reduce((s, r) => s + r[key], 0);
-    const amounts = (x) => `
-      <span class="money-line">
-        <span>받은</span><span class="money">${formatWon(x.received)}</span>
-        <span class="money-total">/ 예상 ${formatWon(x.expected)}${x.uncertain ? ` · 불확실 +${formatWon(x.uncertain)}` : ""}</span>
-      </span>`;
-    const entry = (e) => {
-      const target = e.itemId
-        ? `href="${hashOf({ tab: "phone", lineId: e.lineId, view: "detail" })}" data-reveal="phone-item-${esc(e.itemId)}" data-open-group="${esc(e.lineId + ":" + e.groupId)}"`
-        : `href="${hashOf({ tab: "events", eventId: e.eventId })}" data-reveal="step-${esc(e.stepId)}"`;
-      return `<li><a class="month-entry" ${target} data-go><span class="entry-title">${esc(e.title)}</span>${amounts(e)}${chevron}</a></li>`;
-    };
     const netClass = (net) => (net < 0 ? "neg" : "ok");
-    const costEntry = (c) => `
-      <li><a class="month-entry cost-entry${c.fee ? "" : " is-free"}" href="${hashOf({ tab: "phone", lineId: c.lineId, view: "detail" })}" data-go>
-        <span class="entry-title">${esc(c.name)}${c.plan ? `<small>${esc(c.plan)}</small>` : ""}</span>
-        <span class="money-line"><span class="money is-cost">${formatWon(c.fee)}</span></span>${chevron}
+    const item = (href, attrs, kind, name, amount, tone) => `
+      <li><a class="month-item" href="${href}" ${attrs} data-go>
+        <span class="item-kind">${kind}</span><span class="item-name">${esc(name)}</span><span class="item-amount ${tone}">${amount}</span>
       </a></li>`;
-    const costBlock = (r) =>
-      r.costs.length
-        ? `
-                <li>
-                  <div class="source-head"><span class="source-name"><span class="source-kind">요금</span>핸드폰 요금제</span><span class="money-line"><span>비용</span><span class="money is-cost">${formatWon(r.cost)}</span></span></div>
-                  <ul class="month-entries">${r.costs.map(costEntry).join("")}</ul>
-                </li>`
-        : "";
+    const rewardItem = (kind, e) =>
+      item(
+        e.itemId ? hashOf({ tab: "phone", lineId: e.lineId, view: "detail" }) : hashOf({ tab: "events", eventId: e.eventId }),
+        e.itemId
+          ? `data-reveal="phone-item-${esc(e.itemId)}" data-open-group="${esc(e.lineId + ":" + e.groupId)}"`
+          : `data-reveal="step-${esc(e.stepId)}"`,
+        kind,
+        e.title,
+        e.uncertain ? `+${formatWon(e.uncertain)}` : formatWon(e.expected),
+        e.received ? "is-received" : "is-pending"
+      );
+    const costItem = (c) => item(hashOf({ tab: "phone", lineId: c.lineId, view: "detail" }), "", "요금", c.name, `−${formatWon(c.fee)}`, "is-cost");
+    const monthItems = (r) => [
+      ...r.sources.flatMap((s) => s.entries.map((e) => rewardItem(s.kind === "phone" ? "핸드폰" : "이벤트", e))),
+      ...r.costs.filter((c) => c.fee > 0).map(costItem),
+    ];
     const hasCosts = rows.some((r) => r.costs.length);
     const totalNet = sum("expected") - sum("cost");
     const list = rows
-      .map(
-        (r) => `
+      .map((r) => {
+        const key = "month:" + (r.month || "none");
+        const isOpen = openGroups.has(key) || (!openGroups.has("init:" + key) && (r.current || rows.length === 1));
+        return `
           <li class="month-row${r.current ? " is-current" : ""}">
-            <div class="month-head">
-              <span class="month-name">${r.month == null ? "월 미정" : ymKo(r.month)}${r.current ? '<small class="month-now">이번 달</small>' : ""}</span>
-              ${amounts(r)}
-            </div>
-            ${r.costs.length ? `<p class="month-net">비용 <b>${formatWon(r.cost)}</b> · 순수익 <b class="${netClass(r.net)}">${formatWon(r.net)}</b></p>` : ""}
-            <ul class="month-sources">
-              ${r.sources
-                .map(
-                  (s) => `
-                <li>
-                  <div class="source-head"><span class="source-name"><span class="source-kind">${s.kind === "phone" ? "핸드폰" : "이벤트"}</span>${esc(s.name)}</span>${amounts(s)}</div>
-                  <ul class="month-entries">${s.entries.map(entry).join("")}</ul>
-                </li>`
-                )
-                .join("")}
-              ${costBlock(r)}
-            </ul>
-          </li>`
-      )
+            <details data-key="${esc(key)}" ${isOpen ? "open" : ""}>
+              <summary class="month-head">
+                <span class="month-name">${r.month == null ? "월 미정" : ymKo(r.month)}${r.current ? '<small class="month-now">이번 달</small>' : ""}${chevron}</span>
+                <span class="month-sum">
+                  <span>보상 <b>${r.expected.toLocaleString("ko-KR")}</b></span>
+                  <span>비용 <b>${r.cost.toLocaleString("ko-KR")}</b></span>
+                  <span>순수익 <b class="${netClass(r.net)}">${r.net.toLocaleString("ko-KR")}</b></span>
+                </span>
+              </summary>
+              <ul class="month-items">${monthItems(r).join("")}</ul>
+            </details>
+          </li>`;
+      })
       .join("");
     return `
       <section class="summary" aria-label="요약">
@@ -1142,7 +1134,7 @@
       </section>
       <p class="section-title">월별 보상 · 받는 달 기준</p>
       <ul class="month-list">${list}</ul>
-      <p class="foot">이벤트: 금액형 리워드, 받은 = 체크한 받는 단계(수령·받기·확인).<br>핸드폰: 항목의 입금 월, 제외한 항목은 빠지고 불확실 항목은 예상(확정) 대신 불확실로 따로 셉니다.<br>비용: 핸드폰 월 요금을 개통월~마지막 활성 리워드 달에 매달 넣습니다(핸드폰 탭 총요금과 같음). 순수익 = 예상 − 비용(불확실은 넣지 않음).</p>`;
+      <p class="foot">초록 = 받음, 회색 = 아직, +는 불확실(합계에서 빠짐). 순수익 = 보상 − 비용.</p>`;
   }
 
   const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상" };

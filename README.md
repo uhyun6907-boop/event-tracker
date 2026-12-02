@@ -16,6 +16,7 @@ A mobile-first PWA for tracking bank/securities promotion events as step-by-step
   - `source`의 회선 번호(`number`)는 실제 번호가 아닌 자리표시자(`010-0000-0001`, `010-0000-0002`)입니다.
 - **월별 보상**: 이벤트의 금액형 리워드와 핸드폰 항목을 받는 달별로 `받은 / 예상`으로 합치고, 달마다 이벤트·회선별 내역을 보여 줍니다. 이번 달(Asia/Seoul)을 강조합니다. 0/0인 달은 뺍니다.
   - 핸드폰 월 요금(`fee`)을 비용으로 넣습니다. 회선마다 개통월~마지막 활성 리워드 달에 매달 요금 줄이 붙어, 핸드폰 탭 총요금과 같은 합이 됩니다. 달마다·맨 위 요약에 비용과 순수익(예상 − 비용, 불확실 제외)을 보여 주고, 요금 줄을 누르면 회선 상세로 갑니다. 리워드 없이 요금만 있는 달도 요금이 0원보다 크면 보입니다.
+  - 화면: 항목은 한 줄(배지 이벤트/핸드폰/요금 + 이름 + 금액; 받음 초록, 아직 회색, 불확실 `+`, 요금 빨간 `−`, 0원 요금 줄은 숨김). 달 헤더에 보상/비용/순수익, 이번 달만 펼치고 지난달·미래달은 접힘(누르면 펼침).
   - 각 리워드(이벤트 단계·회선 항목)를 누르면 해당 이벤트 상세 또는 회선 상세로 이동해 그 단계·항목으로 스크롤하고 잠깐 강조합니다(접힌 그룹은 펼침). ‹ 뒤로는 월별 보상으로 돌아옵니다.
   - 핸드폰: 항목의 `month`, 제외한 그룹은 빼고, 불확실 그룹은 앱의 `확정/최대`처럼 예상(확정) 대신 `불확실`로 따로 셉니다. 받은 = 받음 체크.
   - 달: 시점(없으면 제목)의 첫 `월/일`. `11/30까지` 같은 마감일은 건너뜁니다. 날짜가 없으면 **월 미정**.
@@ -89,7 +90,7 @@ python3 -m http.server 8000   # http://localhost:8000
 | `manifest.json` | 웹 앱 매니페스트 |
 
 서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다.
-캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v11`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
+캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v12`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
 **폰에서 새 버전 받기:** 온라인에서 앱을 열면 새 서비스 워커가 설치되고 화면이 한 번 자동으로 새로고침됩니다. 안 바뀌었으면 앱을 완전히 닫았다가 다시 여세요.
 
 The service worker is network-first; the cache is only an offline fallback. `CACHE_NAME` is versioned and old caches (including the unversioned `event-tracker`) are removed on activate. Open the app online once (it reloads itself when the new worker takes over), or close and reopen it.
