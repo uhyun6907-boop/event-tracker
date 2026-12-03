@@ -924,27 +924,14 @@
       return;
     }
 
-    const existing = id ? findLine(id) : null;
-    const line = existing ? existing : { id: uid(), groups: [], items: [] };
-    line.number = number;
-    line.carrier = String(fd.get("carrier") || "").trim();
-    line.openDate = String(fd.get("openDate") || "");
-    line.openMonth = line.openDate ? line.openDate.slice(0, 7) : String(fd.get("openMonth") || "");
-    line.eventEnd = String(fd.get("eventEnd") || "");
-    line.eventEndNote = String(fd.get("eventEndNote") || "").trim();
-    line.openNote = String(fd.get("openNote") || "").trim();
-    line.plan = String(fd.get("plan") || "").trim();
-    line.cliffMonths = Number(fd.get("cliffMonths")) || 0;
-    line.fee = Number(fd.get("fee")) || 0;
-    line.feeDiscount = Number(fd.get("feeDiscount")) || 0;
-    line.memo = String(fd.get("memo") || "").trim();
-    line.cautions = String(fd.get("cautions") || "").split("\n").map((s) => s.trim()).filter(Boolean);
+    const openDate = String(fd.get("openDate") || "");
+    const openMonth = openDate ? openDate.slice(0, 7) : String(fd.get("openMonth") || "");
 
     const drafts = [];
     for (const d of form.querySelectorAll(".reward-draft")) {
       const name = d.querySelector('[name="r-name"]').value.trim();
       const amount = Number(d.querySelector('[name="r-amount"]').value) || 0;
-      const month = d.querySelector('[name="r-month"]').value || line.openMonth || today().slice(0, 7);
+      const month = d.querySelector('[name="r-month"]').value || openMonth || today().slice(0, 7);
       const repeatInput = d.querySelector('[name="r-repeat"]');
       const repeat = repeatInput.value.trim() === "" ? 1 : Number(repeatInput.value);
       if (!name && !amount) continue;
@@ -960,6 +947,22 @@
       drafts.push({ name, amount, month, repeat, desc: d.querySelector('[name="r-desc"]').value.trim(),
         cash: d.querySelector('[name="r-cash"]').checked, uncertain: d.querySelector('[name="r-unsure"]').checked });
     }
+
+    const existing = id ? findLine(id) : null;
+    const line = existing ? existing : { id: uid(), groups: [], items: [] };
+    line.number = number;
+    line.carrier = String(fd.get("carrier") || "").trim();
+    line.openDate = openDate;
+    line.openMonth = openMonth;
+    line.eventEnd = String(fd.get("eventEnd") || "");
+    line.eventEndNote = String(fd.get("eventEndNote") || "").trim();
+    line.openNote = String(fd.get("openNote") || "").trim();
+    line.plan = String(fd.get("plan") || "").trim();
+    line.cliffMonths = Number(fd.get("cliffMonths")) || 0;
+    line.fee = Number(fd.get("fee")) || 0;
+    line.feeDiscount = Number(fd.get("feeDiscount")) || 0;
+    line.memo = String(fd.get("memo") || "").trim();
+    line.cautions = String(fd.get("cautions") || "").split("\n").map((s) => s.trim()).filter(Boolean);
 
     const removed = [...form.querySelectorAll(".existing.removed")].map((el) => el.dataset.group);
     if (removed.length) {
@@ -1496,9 +1499,7 @@
   }
 
   function exportBackup() {
-    const d = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    downloadJson(`event-tracker-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`, state, "이벤트 트래커 백업");
+    downloadJson(`event-tracker-backup-${today()}.json`, state, "이벤트 트래커 백업");
   }
 
   function downloadJson(filename, data, title) {
@@ -2090,8 +2091,9 @@
     window.addEventListener("load", () => {
       const hadController = !!navigator.serviceWorker.controller;
       let reloaded = false;
+      const isEditing = () => !!document.querySelector("dialog[open]") || /^(edit|new)$/.test(currentView().view || "");
       navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || reloaded) return;
+        if (!hadController || reloaded || isEditing()) return;
         reloaded = true;
         window.location.reload();
       });

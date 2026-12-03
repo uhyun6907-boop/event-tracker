@@ -90,7 +90,7 @@ python3 -m http.server 8000   # http://localhost:8000
 | `manifest.json` | 웹 앱 매니페스트 |
 
 서비스 워커는 **network-first**입니다. 온라인이면 매번 서버에 재검증(`cache: "no-cache"`)해서 최신 파일을 쓰고, 받은 응답을 캐시에 넣어 둡니다. 오프라인일 때만 캐시를 씁니다.
-캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v12`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
+캐시 이름은 `sw.js`의 `CACHE_NAME`(`event-tracker-v13`)입니다. 데이터 형식이나 앱 셸 파일 목록이 바뀌면 올립니다. 새 서비스 워커는 활성화될 때 현재 이름이 아닌 `event-tracker`, `event-tracker-*` 캐시를 지웁니다.
 **폰에서 새 버전 받기:** 온라인에서 앱을 열면 새 서비스 워커가 설치되고 화면이 한 번 자동으로 새로고침됩니다. 안 바뀌었으면 앱을 완전히 닫았다가 다시 여세요.
 
 The service worker is network-first; the cache is only an offline fallback. `CACHE_NAME` is versioned and old caches (including the unversioned `event-tracker`) are removed on activate. Open the app online once (it reloads itself when the new worker takes over), or close and reopen it.

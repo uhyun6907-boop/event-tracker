@@ -1,4 +1,4 @@
-const CACHE_NAME = "event-tracker-v12";
+const CACHE_NAME = "event-tracker-v13";
 
 const APP_SHELL = [
   "./",
