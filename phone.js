@@ -325,6 +325,50 @@
 
   const lineName = (line) => line.carrier || line.number || "회선";
 
+  /** Empty is 0. Commas are allowed. Negative or non-numeric input is rejected (null). */
+  function parseMoney(raw) {
+    const text = String(raw ?? "").trim().replace(/,/g, "");
+    if (!text) return 0;
+    const n = Number(text);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n;
+  }
+
+  /** Empty means no cliff (0). Otherwise an integer from 1 to 60, else null. */
+  function parseCliffMonths(raw) {
+    const text = String(raw ?? "").trim();
+    if (!text) return 0;
+    const n = Number(text);
+    if (!Number.isInteger(n) || n < 1 || n > 60) return null;
+    return n;
+  }
+
+  function lineDateError(openDate, openMonth, eventEnd) {
+    if (openDate && !/^\d{4}-\d{2}-\d{2}$/.test(openDate)) return "개통일 형식이 올바르지 않아요";
+    if (openMonth && !/^\d{4}-\d{2}$/.test(openMonth)) return "개통월 형식이 올바르지 않아요";
+    if (eventEnd && !/^\d{4}-\d{2}-\d{2}$/.test(eventEnd)) return "종료일 형식이 올바르지 않아요";
+    const start = openDate || (openMonth ? openMonth + "-01" : "");
+    if (eventEnd && start && eventEnd < start) return "이벤트 종료일은 개통일보다 뒤여야 해요";
+    return "";
+  }
+
+  /**
+   * Window of `rows` that always includes the current (or latest) month.
+   * Shifts back a little to reveal a nearby overdue month when that still keeps the anchor visible.
+   */
+  function scheduleWindow(rows, cur, limit) {
+    if (rows.length <= limit) return { start: 0, rows };
+    const curIdx = rows.findIndex((r) => r.month >= cur);
+    const anchor = curIdx < 0 ? rows.length - 1 : curIdx;
+    let start = Math.min(Math.max(0, anchor - 2), Math.max(0, rows.length - limit));
+    const overdue = rows.findIndex((r) => r.month < cur && r.got < r.total);
+    if (overdue >= 0 && overdue < start) {
+      const shifted = Math.max(0, Math.max(overdue, start - 3));
+      if (anchor < shifted + limit) start = shifted;
+    }
+    return { start, rows: rows.slice(start, start + limit) };
+  }
+
   /**
    * Monthly 받은 / 예상 for events and phone lines. Phone items in excluded groups are skipped; items in uncertain groups
    * count toward `uncertain` (the phone app's 최대) instead of `expected` (확정), and toward `received` once received.
@@ -405,6 +449,10 @@
     defaultLines,
     importLines,
     lineName,
+    parseMoney,
+    parseCliffMonths,
+    lineDateError,
+    scheduleWindow,
     monthlyBoard,
   };
   if (inNode) module.exports = api;

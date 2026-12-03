@@ -305,6 +305,42 @@ test("monthly board adds a third line's fee only in its own billed months", () =
   assert.equal(P.totals(third).planCost, 5000);
 });
 
+test("money and cliff parsers reject bad numbers and keep empty as none", () => {
+  assert.equal(P.parseMoney(""), 0);
+  assert.equal(P.parseMoney("2,100"), 2100);
+  assert.equal(P.parseMoney("0"), 0);
+  assert.equal(P.parseMoney("-1"), null);
+  assert.equal(P.parseMoney("abc"), null);
+  assert.equal(P.parseCliffMonths(""), 0);
+  assert.equal(P.parseCliffMonths("7"), 7);
+  assert.equal(P.parseCliffMonths("0"), null);
+  assert.equal(P.parseCliffMonths("7.5"), null);
+  assert.equal(P.parseCliffMonths("61"), null);
+  assert.equal(P.lineDateError("2026-11-21", "2026-11", "2027-06-20"), "");
+  assert.equal(P.lineDateError("2026-11-21", "", "2026-11-20") !== "", true);
+  assert.equal(P.lineDateError("11-21", "", ""), "개통일 형식이 올바르지 않아요");
+});
+
+test("schedule window keeps the current month visible on a long plan", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => {
+    const month = P.addMonths("2026-01", i);
+    return { month, got: month < "2026-04" ? 0 : 100, total: 100 };
+  });
+  const early = P.scheduleWindow(rows, "2026-02", 9);
+  assert.equal(early.start, 0);
+  assert.equal(early.rows[0].month, "2026-01");
+  assert.ok(early.rows.some((r) => r.month === "2026-02"));
+
+  const later = P.scheduleWindow(rows, "2028-06", 9);
+  assert.equal(later.rows.length, 9);
+  assert.ok(later.rows.some((r) => r.month === "2028-06"));
+  assert.ok(later.start > 0);
+
+  const short = P.scheduleWindow(rows.slice(0, 8), "2026-05", 9);
+  assert.equal(short.start, 0);
+  assert.equal(short.rows.length, 8);
+});
+
 test("monthly board keeps a month with only a positive fee, drops one with only 0원 fees, and keeps costs off 월 미정", () => {
   const line = (id, fee) => ({ id, carrier: id, fee, openMonth: "2026-11", groups: [{ id: "g" }], items: [
     { id: id + "a", groupId: "g", name: "a", amount: 1000, month: "", received: false },

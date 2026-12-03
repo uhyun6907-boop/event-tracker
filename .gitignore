@@ -1,2 +1,5 @@
 CLAUDE_PROMPT.md
 .DS_Store
+.claude/
+skills-lock.json
+node_modules/

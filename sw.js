@@ -1,4 +1,4 @@
-const CACHE_NAME = "event-tracker-v13";
+const CACHE_NAME = "event-tracker-v14";
 
 const APP_SHELL = [
   "./",
@@ -38,15 +38,33 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+let cacheFallbackUntil = 0;
+
+async function fromCache(cache, url) {
+  return cache.match(url, { ignoreSearch: true });
+}
+
 async function networkFirst(url) {
   const cache = await caches.open(CACHE_NAME);
+  if (Date.now() < cacheFallbackUntil) {
+    const cached = await fromCache(cache, url);
+    if (cached) return cached;
+  }
+  const slowScript = /\/sw\.js(?:\?|$)/.test(url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), slowScript ? 8000 : 3000);
   try {
-    const response = await fetch(url, { cache: "no-cache" });
+    const response = await fetch(url, { cache: "no-cache", signal: controller.signal });
+    clearTimeout(timer);
     if (response.ok) await cache.put(url, response.clone());
     return response;
   } catch (error) {
-    const cached = await cache.match(url, { ignoreSearch: true });
-    if (cached) return cached;
+    clearTimeout(timer);
+    const cached = await fromCache(cache, url);
+    if (cached) {
+      cacheFallbackUntil = Date.now() + 15000;
+      return cached;
+    }
     throw error;
   }
 }
