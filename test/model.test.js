@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeState, mergeStates, planSync } = require("../model.js");
+const { normalizeState, mergeStates, planSync, toggleStep, statusOf } = require("../model.js");
 
 const T0 = 1795900000000;
 
@@ -172,4 +172,35 @@ test("event marked done manually keeps manualStatus only while steps disagree", 
   const local = state([event("e", "E", [step("s1", "A", true)], { updatedAt: T0 })]);
 
   assert.equal(mergeStates(server, local).events[0].manualStatus, null);
+});
+
+test("checking another step keeps a manual done status until every step is done", () => {
+  const ev = event("e", "E", [step("a", "A"), step("b", "B")], { manualStatus: "done", updatedAt: 1 });
+
+  toggleStep(ev, "a", true, T0);
+
+  assert.equal(ev.manualStatus, "done");
+  assert.equal(statusOf(ev), "done");
+  assert.equal(ev.steps[1].done, false);
+  assert.equal(ev.steps[0].updatedAt, T0);
+  assert.equal(ev.updatedAt, T0);
+
+  toggleStep(ev, "b", true, T0 + 1);
+
+  assert.equal(ev.manualStatus, null);
+  assert.equal(statusOf(ev), "done");
+});
+
+test("unchecking a step clears manual done and an unknown step id is ignored", () => {
+  const ev = event("e", "E", [step("a", "A", true), step("b", "B")], { manualStatus: "done", updatedAt: 1 });
+
+  toggleStep(ev, "missing", true, T0);
+  assert.equal(ev.updatedAt, 1);
+  assert.equal(ev.manualStatus, "done");
+
+  toggleStep(ev, "a", false, T0);
+
+  assert.equal(ev.manualStatus, null);
+  assert.equal(statusOf(ev), "in_progress");
+  assert.equal(ev.steps[1].done, false);
 });

@@ -10,7 +10,7 @@
   const SYNC_REV_STORAGE = "event-tracker:sync-rev";
   const SYNC_DIRTY_STORAGE = "event-tracker:sync-dirty";
 
-  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync, parseWon, formatWon, phoneKey } =
+  const { uid, emptyState, statusOf, setManualStatus, normalizeState, planSync, parseWon, formatWon, phoneKey, toggleStep } =
     window.TrackerModel;
   const Phone = window.PhoneModel;
 
@@ -152,7 +152,9 @@
   }
 
   function tombstone(id) {
-    state.tombstones[id] = Date.now();
+    const t = Date.now();
+    state.tombstones[id] = t;
+    return t;
   }
 
   function parseState(json) {
@@ -359,6 +361,32 @@
       </div>`;
   }
 
+  let eventQuery = "";
+  let eventFilter = "all";
+  const FILTER_LABEL = { all: "전체", in_progress: "진행 중", done: "완료" };
+
+  function eventSearchText(ev) {
+    return [ev.name, ...ev.steps.flatMap((s) => [s.title, s.reward, s.timing, s.memo])].join(" ").toLowerCase();
+  }
+
+  function applyEventFilter() {
+    const q = eventQuery.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll("[data-event-card]").forEach((card) => {
+      const ok = (eventFilter === "all" || card.dataset.status === eventFilter) && (!q || (card.dataset.search || "").includes(q));
+      card.hidden = !ok;
+      if (ok) shown++;
+    });
+    document.querySelectorAll("[data-filter]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === eventFilter));
+    });
+    const meta = document.getElementById("filterMeta");
+    if (!meta) return;
+    const filtering = !!q || eventFilter !== "all";
+    meta.hidden = !filtering;
+    meta.textContent = shown ? `${shown}개 표시` : "찾는 이벤트가 없어요";
+  }
+
   function rewardHtml(sum, maxChips) {
     let html = "";
     if (sum.numericCount) {
@@ -416,7 +444,7 @@
     if (!state.events.length) {
       return `
         <section class="empty">
-          <img class="empty-icon" src="./icon-192.png" alt="" width="72" height="72">
+          <img class="empty-icon" src="./icon-192.png" alt="" width="72" height="72" decoding="async">
           <h2>아직 등록된 이벤트가 없어요</h2>
           <p>참여 중인 은행·증권 이벤트를 추가하고<br>단계별로 체크해 보세요.</p>
           <button type="button" class="btn btn-primary" data-action="add-event">${ICONS.plus}<span>첫 이벤트 추가</span></button>
@@ -436,7 +464,7 @@
         if (status === "done") finished++;
         else active++;
         return `
-          <button type="button" class="event-card${status === "done" ? " is-done" : ""}" data-select="${esc(ev.id)}" data-focus="card:${esc(ev.id)}" aria-label="${esc(ev.name)}, ${STATUS_LABEL[status]}, ${sum.done}/${sum.total} 단계 완료. 자세히 보기">
+          <button type="button" class="event-card${status === "done" ? " is-done" : ""}" data-select="${esc(ev.id)}" data-event-card data-status="${status}" data-search="${esc(eventSearchText(ev))}" data-focus="card:${esc(ev.id)}" aria-label="${esc(ev.name)}, ${STATUS_LABEL[status]}, ${sum.done}/${sum.total} 단계 완료. 자세히 보기">
             <div class="card-top">
               <h3 class="card-name">${esc(ev.name)}</h3>
               ${statusBadge(status)}
@@ -458,6 +486,16 @@
           <div><dt>완료</dt><dd>${finished}개</dd></div>
         </dl>
       </section>
+      <div class="list-tools">
+        <label class="search-field">
+          <span class="visually-hidden">이벤트 검색</span>
+          <input id="eventSearch" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="이름, 리워드, 메모 검색" value="${esc(eventQuery)}" data-focus="event-search">
+        </label>
+        <div class="filters" role="group" aria-label="상태 필터">
+          ${["all", "in_progress", "done"].map((id) => `<button type="button" data-filter="${id}" aria-pressed="${eventFilter === id ? "true" : "false"}">${FILTER_LABEL[id]}</button>`).join("")}
+        </div>
+        <p class="filter-meta" id="filterMeta" hidden></p>
+      </div>
       ${possible ? `<p class="section-title">금액이 정해진 리워드 기준 · 총 ${formatWon(possible)} 중 ${formatWon(earned)} 달성</p>` : '<p class="section-title">이벤트</p>'}
       <div class="card-list">${cards}</div>`;
   }
@@ -548,6 +586,7 @@
     return r === 0 ? `${m}만원` : `${m}만 ${r.toLocaleString("ko-KR")}원`;
   };
   const ymLabel = (ym) => (ym ? esc(String(ym).replace("-", ".")) : "-");
+  const ymPlain = (ym) => (ym ? String(ym).replace("-", ".") : "-");
   const ymKo = (ym) => {
     if (!ym) return "-";
     const [y, m] = String(ym).split("-");
@@ -687,9 +726,8 @@
     const groupOf = (it) => Phone.groupOf(line, it);
 
     const rows = Phone.schedule(line);
-    const firstOpen = Math.max(0, rows.findIndex((r) => r.month >= cur || r.got < r.total));
-    const LIMIT = 9;
-    const visible = showAllSchedule ? rows : rows.slice(0, Math.max(LIMIT, firstOpen + 3));
+    const windowed = showAllSchedule ? { start: 0, rows } : Phone.scheduleWindow(rows, cur, 9);
+    const visible = windowed.rows;
     const schedHtml = visible
       .map((r) => {
         let st;
@@ -792,7 +830,7 @@
       <section class="pcard">
         <h2>회선 정보</h2>
         <dl class="info-grid">
-          <dt>번호</dt><dd>${esc(line.number || "-")}</dd>
+          <dt>번호</dt><dd>${line.number ? `<span class="copy-line"><span>${esc(line.number)}</span><button type="button" class="text-btn" data-act="copy-number">복사</button></span>` : "-"}</dd>
           <dt>통신사</dt><dd>${esc(line.carrier || "-")}</dd>
           <dt>개통</dt><dd>${line.openDate ? dateKo(line.openDate) : `개통일 일자 미입력 (${ymKo(line.openMonth)})`} 개통${line.openNote ? ` (${esc(line.openNote)})` : ""}</dd>
           <dt>요금제</dt><dd>${esc(line.plan || "-")}</dd>
@@ -824,7 +862,7 @@
 
       <p class="section-title">월별 입금 예정</p>
       <section class="pcard">
-        ${rows.length ? `<ul class="sched">${schedHtml}</ul>${moreBtn}` : '<p class="empty-note">일정이 없어요.</p>'}
+        ${rows.length ? `${windowed.start > 0 ? `<p class="sched-note">앞 ${windowed.start}개월은 접혀 있어요.</p>` : ""}<ul class="sched">${schedHtml}</ul>${moreBtn}` : '<p class="empty-note">일정이 없어요.</p>'}
       </section>
 
       <p class="section-title">리워드 항목</p>
@@ -930,13 +968,19 @@
     const drafts = [];
     for (const d of form.querySelectorAll(".reward-draft")) {
       const name = d.querySelector('[name="r-name"]').value.trim();
-      const amount = Number(d.querySelector('[name="r-amount"]').value) || 0;
+      const amount = Phone.parseMoney(d.querySelector('[name="r-amount"]').value);
       const month = d.querySelector('[name="r-month"]').value || openMonth || today().slice(0, 7);
       const repeatInput = d.querySelector('[name="r-repeat"]');
       const repeat = repeatInput.value.trim() === "" ? 1 : Number(repeatInput.value);
+      if (amount == null) {
+        toast("금액은 0보다 큰 숫자로 입력하세요");
+        d.querySelector('[name="r-amount"]').focus();
+        return;
+      }
       if (!name && !amount) continue;
       if (!name || !amount) {
         toast("리워드 이름과 금액을 입력하세요");
+        (name ? d.querySelector('[name="r-amount"]') : d.querySelector('[name="r-name"]')).focus();
         return;
       }
       if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT) {
@@ -948,19 +992,45 @@
         cash: d.querySelector('[name="r-cash"]').checked, uncertain: d.querySelector('[name="r-unsure"]').checked });
     }
 
+    const cliffMonths = Phone.parseCliffMonths(fd.get("cliffMonths"));
+    if (cliffMonths == null) {
+      toast("정상가 전환은 1에서 60 사이의 정수로 입력하거나 비워 두세요");
+      form.elements.cliffMonths.focus();
+      return;
+    }
+    const fee = Phone.parseMoney(fd.get("fee"));
+    if (fee == null) {
+      toast("월 요금은 0 이상의 숫자로 입력하세요");
+      form.elements.fee.focus();
+      return;
+    }
+    const feeDiscount = Phone.parseMoney(fd.get("feeDiscount"));
+    if (feeDiscount == null) {
+      toast("할인 요금은 0 이상의 숫자로 입력하세요");
+      form.elements.feeDiscount.focus();
+      return;
+    }
+    const eventEnd = String(fd.get("eventEnd") || "");
+    const dateError = Phone.lineDateError(openDate, openMonth, eventEnd);
+    if (dateError) {
+      toast(dateError);
+      (form.elements.eventEnd || form.elements.openDate).focus();
+      return;
+    }
+
     const existing = id ? findLine(id) : null;
     const line = existing ? existing : { id: uid(), groups: [], items: [] };
     line.number = number;
     line.carrier = String(fd.get("carrier") || "").trim();
     line.openDate = openDate;
     line.openMonth = openMonth;
-    line.eventEnd = String(fd.get("eventEnd") || "");
+    line.eventEnd = eventEnd;
     line.eventEndNote = String(fd.get("eventEndNote") || "").trim();
     line.openNote = String(fd.get("openNote") || "").trim();
     line.plan = String(fd.get("plan") || "").trim();
-    line.cliffMonths = Number(fd.get("cliffMonths")) || 0;
-    line.fee = Number(fd.get("fee")) || 0;
-    line.feeDiscount = Number(fd.get("feeDiscount")) || 0;
+    line.cliffMonths = cliffMonths;
+    line.fee = fee;
+    line.feeDiscount = feeDiscount;
     line.memo = String(fd.get("memo") || "").trim();
     line.cautions = String(fd.get("cautions") || "").split("\n").map((s) => s.trim()).filter(Boolean);
 
@@ -978,7 +1048,7 @@
       const gid = "g-" + uid();
       line.groups.push({
         id: gid, name, desc, cash, uncertain, excludable: uncertain, excluded: false,
-        summary: repeat > 1 ? `월 ${won(amount)} × ${repeat}개월 (${ymLabel(month)} ~ ${ymLabel(Phone.addMonths(month, repeat - 1))})` : `${won(amount)} · ${ymLabel(month)}`,
+        summary: repeat > 1 ? `월 ${won(amount)} × ${repeat}개월 (${ymPlain(month)} ~ ${ymPlain(Phone.addMonths(month, repeat - 1))})` : `${won(amount)} · ${ymPlain(month)}`,
       });
       for (let i = 0; i < repeat; i++) {
         const it = { id: uid(), groupId: gid, name: repeat > 1 ? `${name} ${i + 1}/${repeat}` : name, amount, month: Phone.addMonths(month, i), received: false };
@@ -991,7 +1061,7 @@
     if (!existing) phoneState().lines.push(line);
     saveLocalChange();
     toast("저장했어요");
-    go(hashOf({ tab: "phone", lineId: line.id, view: "detail" }), { replace: true });
+    go(hashOf({ tab: "phone", lineId: line.id, view: "detail" }), { replace: true, allowDirty: true });
   }
 
   function onPhoneChange(el, v) {
@@ -1023,14 +1093,22 @@
   }
 
   async function deleteLine(line) {
-    const ok = await confirmAction(`${line.number} 회선을 삭제할까요?`, "체크 기록도 모두 지워지고, 다른 기기에서도 함께 삭제돼요.");
+    const ok = await confirmAction(`${line.number} 회선을 삭제할까요?`, "체크 기록도 함께 지워져요. 삭제한 직후 몇 초 동안 실행 취소할 수 있고, 그 다음엔 다른 기기에서도 함께 삭제돼요.");
     if (!ok) return;
     const phone = phoneState();
-    phone.tombstones[line.id] = Date.now();
+    const index = phone.lines.findIndex((l) => l.id === line.id);
+    const t = Date.now();
+    phone.tombstones[line.id] = t;
     phone.lines = phone.lines.filter((l) => l.id !== line.id);
     saveLocalChange();
     go("#/phone", { replace: true });
-    toast("삭제했어요");
+    offerUndo("회선을 삭제했어요", () => {
+      const current = phoneState();
+      if (current.tombstones[line.id] === t) delete current.tombstones[line.id];
+      if (!findLine(line.id)) current.lines.splice(Math.min(Math.max(index, 0), current.lines.length), 0, line);
+      saveLocalChange();
+      go(hashOf({ tab: "phone", lineId: line.id, view: "detail" }));
+    });
   }
 
   function addPhoneLines(lines) {
@@ -1112,6 +1190,7 @@
               <summary class="month-head">
                 <span class="month-name">${r.month == null ? "월 미정" : ymKo(r.month)}${r.current ? '<small class="month-now">이번 달</small>' : ""}${chevron}</span>
                 <span class="month-sum">
+                  <span>받음 <b class="${r.received ? "ok" : ""}">${r.received.toLocaleString("ko-KR")}</b></span>
                   <span>보상 <b>${r.expected.toLocaleString("ko-KR")}</b></span>
                   <span>비용 <b>${r.cost.toLocaleString("ko-KR")}</b></span>
                   <span>순수익 <b class="${netClass(r.net)}">${r.net.toLocaleString("ko-KR")}</b></span>
@@ -1137,10 +1216,21 @@
       </section>
       <p class="section-title">월별 보상 · 받는 달 기준</p>
       <ul class="month-list">${list}</ul>
-      <p class="foot">초록 = 받음, 회색 = 아직, +는 불확실(합계에서 빠짐). 순수익 = 보상 − 비용.</p>`;
+      <p class="foot">헤더의 받음은 그 달에 받은 금액이에요. 초록 = 받음, 회색 = 아직, +는 불확실(합계에서 빠짐). 순수익 = 보상 − 비용.</p>`;
   }
 
   const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상" };
+  const tabHome = { events: "#/events", phone: "#/phone", monthly: "#/monthly" };
+  const tabLast = { events: "#/events", phone: "#/phone", monthly: "#/monthly" };
+
+  function phoneDueCount() {
+    const cur = today().slice(0, 7);
+    return phoneLines().reduce((n, line) => n + Phone.activeItems(line).filter((it) => Phone.isDue(line, it, cur)).length, 0);
+  }
+
+  function isUserEditing() {
+    return !!document.querySelector("dialog[open]") || !!document.getElementById("lineForm");
+  }
 
   function viewTitle(v) {
     if (v.eventId) return getEvent(v.eventId).name;
@@ -1161,30 +1251,89 @@
       if (btn.dataset.tab === v.tab) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     });
+    const dueN = phoneDueCount();
+    const badge = $("#phoneBadge");
+    if (badge) {
+      badge.hidden = !dueN;
+      badge.textContent = dueN > 99 ? "99+" : String(dueN);
+      const phoneTab = badge.closest("[data-tab]");
+      if (phoneTab) phoneTab.setAttribute("aria-label", dueN ? `핸드폰, 체크할 항목 ${dueN}개` : "핸드폰");
+    }
   }
 
   let renderedHash = null;
+  let lastHash = location.hash;
+  let lineFormBaseline = null;
+  let formScroll = 0;
+
+  function lineFormSnapshot(form) {
+    const fields = [...new FormData(form).entries()];
+    const drafts = [...form.querySelectorAll(".reward-draft")].map((d) =>
+      [...d.querySelectorAll("input")].map((el) => (el.type === "checkbox" ? el.checked : el.value))
+    );
+    const removed = [...form.querySelectorAll(".existing")].map((el) => el.classList.contains("removed"));
+    return JSON.stringify({ fields, drafts, removed });
+  }
+
+  function captureLineForm() {
+    const form = document.getElementById("lineForm");
+    lineFormBaseline = form ? lineFormSnapshot(form) : null;
+  }
+
+  function lineFormDirty() {
+    const form = document.getElementById("lineForm");
+    if (!form || lineFormBaseline == null) return false;
+    return lineFormSnapshot(form) !== lineFormBaseline;
+  }
+
+  function confirmLeave() {
+    if (!lineFormDirty()) return Promise.resolve(true);
+    return confirmAction("저장하지 않은 수정이 있어요", "이 화면을 나가면 수정한 내용은 저장되지 않아요.", "나가기").then((ok) => {
+      if (ok) captureLineForm();
+      return ok;
+    });
+  }
 
   function render() {
     const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
 
     const v = currentView();
-    if (v.legacy) history.replaceState(history.state, "", hashOf(v));
-    const hash = hashOf(v);
-    const sameView = hash === renderedHash;
+    const canonical = hashOf(v);
+    if (location.hash !== canonical) history.replaceState(history.state, "", canonical);
+    const sameView = canonical === renderedHash;
     if (!sameView) resetPhoneView();
-    renderedHash = hash;
+    renderedHash = canonical;
+    if (v.view !== "edit" && v.view !== "new") tabLast[v.tab] = canonical;
 
     renderChrome(v);
     if (v.tab === "events") renderTabs();
     const isForm = v.view === "edit" || v.view === "new";
-    if (!(isForm && sameView)) mainEl.innerHTML = renderView(v);
+    if (!(isForm && sameView)) {
+      mainEl.innerHTML = renderView(v);
+      captureLineForm();
+    }
+    applyEventFilter();
+    if ("scrollRestoration" in history) history.scrollRestoration = document.getElementById("lineForm") ? "manual" : "auto";
 
     if (focusKey) {
       const target = document.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
-      if (target) target.focus({ preventScroll: true });
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (target.id === "eventSearch") {
+          const end = target.value.length;
+          try {
+            target.setSelectionRange(end, end);
+          } catch (e) {}
+        }
+      }
     }
     if (pendingReveal) requestAnimationFrame(revealPending);
+    lastHash = location.hash;
+    if (syncWaitsForDialog && !isUserEditing()) {
+      syncWaitsForDialog = false;
+      setTimeout(sync, 300);
+    }
+    maybeReloadForUpdate();
   }
 
   let pendingReveal = null;
@@ -1208,8 +1357,12 @@
     return v.eventId ? renderDetail(getEvent(v.eventId)) : renderOverview();
   }
 
-  function go(hash, options = {}) {
+  async function go(hash, options = {}) {
     const changed = location.hash !== hash;
+    if (changed && !options.allowDirty && lineFormDirty()) {
+      const ok = await confirmLeave();
+      if (!ok) return;
+    }
     if (changed) {
       if (options.replace) history.replaceState(null, "", hash);
       else history.pushState({ from: location.hash }, "", hash);
@@ -1237,12 +1390,28 @@
     go(backHash, { replace: true });
   }
 
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", async () => {
     const key = takeKeyFromHash();
     if (key) useSyncKey(key);
+    if (lineFormDirty()) {
+      const ok = await confirmLeave();
+      if (!ok) {
+        history.pushState(history.state, "", lastHash || "#/events");
+        window.scrollTo(0, formScroll);
+        return;
+      }
+    }
     render();
     window.scrollTo(0, 0);
   });
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (document.getElementById("lineForm")) formScroll = window.scrollY;
+    },
+    { passive: true }
+  );
 
   function openDialog(dlg) {
     if (typeof dlg.showModal === "function") {
@@ -1301,6 +1470,7 @@
   let confirmResolve = null;
 
   function confirmAction(title, message, okLabel) {
+    if (confirmResolve) return Promise.resolve(false);
     $("#confirmTitle").textContent = title;
     $("#confirmMsg").textContent = message || "";
     $("#confirmOk").textContent = okLabel || "삭제";
@@ -1325,12 +1495,58 @@
   });
 
   const toastEl = $("#toast");
+  const toastMsg = $("#toastMsg");
+  const toastUndo = $("#toastUndo");
   let toastTimer = null;
+  let undoAction = null;
+  let undoTimer = null;
+  let holdSync = false;
+  let swReload = false;
+  let swReloaded = false;
+
   function toast(message) {
-    toastEl.textContent = message;
+    toastMsg.textContent = message;
+    const undo = !!undoAction;
+    toastUndo.hidden = !undo;
+    toastEl.classList.toggle("has-undo", undo);
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => {
+      if (!undoAction) toastEl.classList.remove("show");
+    }, undo ? 5200 : 2200);
+  }
+
+  function offerUndo(message, action) {
+    undoAction = action;
+    holdSync = true;
+    clearTimeout(syncTimer);
+    clearTimeout(undoTimer);
+    toast(message);
+    undoTimer = setTimeout(() => finishUndo(false), 5000);
+  }
+
+  function finishUndo(run) {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+    const action = run ? undoAction : null;
+    undoAction = null;
+    toastUndo.hidden = true;
+    toastEl.classList.remove("has-undo", "show");
+    const held = holdSync;
+    holdSync = false;
+    if (action) action();
+    else if (held) scheduleSync(200);
+    maybeReloadForUpdate();
+  }
+
+  toastUndo.addEventListener("click", () => finishUndo(true));
+
+  function maybeReloadForUpdate() {
+    if (!swReload || swReloaded || undoAction) return;
+    if (isUserEditing()) return;
+    swReloaded = true;
+    swReload = false;
+    window.location.reload();
   }
 
   const eventDialog = $("#eventDialog");
@@ -1478,12 +1694,24 @@
         icon: ICONS.trash,
         danger: true,
         run: async () => {
-          const ok = await confirmAction("단계를 삭제할까요?", `"${s.title}"\n삭제하면 되돌릴 수 없어요.`);
+          const ok = await confirmAction("단계를 삭제할까요?", `"${s.title}"\n삭제한 직후 몇 초 동안 실행 취소할 수 있어요.`);
           if (!ok) return;
-          tombstone(s.id);
-          changeSteps(ev, ev.steps.filter((x) => x.id !== s.id));
+          const removed = s;
+          const index = idx;
+          const t = tombstone(removed.id);
+          changeSteps(ev, ev.steps.filter((x) => x.id !== removed.id));
           commit();
-          toast("단계를 삭제했어요");
+          offerUndo("단계를 삭제했어요", () => {
+            const current = getEvent(ev.id);
+            if (!current) return;
+            if (state.tombstones[removed.id] === t) delete state.tombstones[removed.id];
+            if (!current.steps.some((x) => x.id === removed.id)) {
+              const steps = current.steps.slice();
+              steps.splice(Math.min(index, steps.length), 0, removed);
+              changeSteps(current, steps);
+            }
+            commit();
+          });
         },
       },
     ]);
@@ -1502,17 +1730,7 @@
     downloadJson(`event-tracker-backup-${today()}.json`, state, "이벤트 트래커 백업");
   }
 
-  function downloadJson(filename, data, title) {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-
-    let file = null;
-    try {
-      file = new File([blob], filename, { type: "application/json" });
-    } catch (e) {}
-    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title }).catch(() => {});
-      return;
-    }
+  function saveBlob(filename, blob) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1522,6 +1740,23 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast("백업 파일을 저장했어요");
+  }
+
+  async function downloadJson(filename, data, title) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    let file = null;
+    try {
+      file = new File([blob], filename, { type: "application/json" });
+    } catch (e) {}
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title });
+        return;
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+    }
+    saveBlob(filename, blob);
   }
 
   const importInput = $("#importFile");
@@ -1587,7 +1822,13 @@
   document.addEventListener("click", async (e) => {
     const tabBtn = e.target.closest("[data-tab]");
     if (tabBtn) {
-      go(hashOf({ tab: tabBtn.dataset.tab }), { replace: true });
+      const tab = tabBtn.dataset.tab;
+      const here = currentView();
+      if (here.tab === tab) {
+        const home = tabHome[tab];
+        if (hashOf(here) !== home) go(home, { replace: true });
+        else window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      } else go(tabLast[tab] || homeOf(tab), { replace: true });
       return;
     }
 
@@ -1607,6 +1848,13 @@
     const phoneBtn = e.target.closest("[data-act]");
     if (phoneBtn && phoneBtn.tagName !== "INPUT") {
       runPhoneAction(phoneBtn);
+      return;
+    }
+
+    const filterBtn = e.target.closest("[data-filter]");
+    if (filterBtn) {
+      eventFilter = filterBtn.dataset.filter;
+      applyEventFilter();
       return;
     }
 
@@ -1637,7 +1885,7 @@
           if (
             await confirmAction(
               "이벤트를 삭제할까요?",
-              `"${ev.name}"과(와) 단계 ${ev.steps.length}개가 모두 삭제돼요.\n되돌릴 수 없어요.`
+              `"${ev.name}"과(와) 단계 ${ev.steps.length}개가 삭제돼요.\n삭제한 직후 몇 초 동안 실행 취소할 수 있어요.`
             )
           ) {
             deleteEvent(ev, "이벤트를 삭제했어요");
@@ -1648,7 +1896,7 @@
           if (
             await confirmAction(
               "마지막 리워드를 받았나요?",
-              `"${ev.name}"의 리워드를 모두 확인했다면 이벤트를 삭제해요.\n다른 기기에서도 함께 삭제되고, 되돌릴 수 없어요.`,
+              `"${ev.name}"의 리워드를 모두 확인했다면 이벤트를 삭제해요.\n삭제한 직후 몇 초 동안 실행 취소할 수 있어요.`,
               "확인하고 삭제"
             )
           ) {
@@ -1667,11 +1915,17 @@
   });
 
   function deleteEvent(ev, message) {
-    tombstone(ev.id);
+    const index = state.events.findIndex((x) => x.id === ev.id);
+    const t = tombstone(ev.id);
     state.events = state.events.filter((x) => x.id !== ev.id);
     saveLocalChange();
     select(ALL);
-    toast(message);
+    offerUndo(message, () => {
+      if (state.tombstones[ev.id] === t) delete state.tombstones[ev.id];
+      if (!getEvent(ev.id)) state.events.splice(Math.min(Math.max(index, 0), state.events.length), 0, ev);
+      saveLocalChange();
+      select(ev.id);
+    });
   }
 
   function runPhoneAction(btn) {
@@ -1709,7 +1963,40 @@
         btn.textContent = row.classList.contains("removed") ? "되돌리기" : "삭제";
         break;
       }
+      case "copy-number": {
+        const line = findLine(currentView().lineId);
+        if (!line || !line.number) break;
+        copyText(line.number).then(
+          () => toast("번호를 복사했어요"),
+          () => toast("복사하지 못했어요")
+        );
+        break;
+      }
     }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    }
+    return fallbackCopy(text);
+  }
+
+  function fallbackCopy(text) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok ? Promise.resolve() : Promise.reject(new Error("copy"));
+  }
+
+  function homeOf(tab) {
+    return tabHome[tab] || "#/events";
   }
 
   mainEl.addEventListener("submit", (e) => {
@@ -1732,6 +2019,18 @@
     true
   );
 
+  mainEl.addEventListener("input", (e) => {
+    if (e.target.id !== "eventSearch") return;
+    eventQuery = e.target.value;
+    applyEventFilter();
+  });
+
+  window.addEventListener("beforeunload", (e) => {
+    if (!lineFormDirty()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
   mainEl.addEventListener("change", (e) => {
     const v = currentView();
     if (v.tab === "phone") {
@@ -1745,15 +2044,10 @@
     if (toggle) {
       const before = statusOf(ev);
       const topBefore = toggle.getBoundingClientRect().top;
-      changeSteps(
-        ev,
-        ev.steps.map((s) =>
-          s.id === toggle.dataset.toggle ? Object.assign({}, s, { done: toggle.checked, updatedAt: Date.now() }) : s
-        )
-      );
+      toggleStep(ev, toggle.dataset.toggle, toggle.checked, Date.now());
       commit();
       const ticked = mainEl.querySelector(`[data-toggle="${CSS.escape(toggle.dataset.toggle)}"]`);
-      window.scrollBy(0, ticked.getBoundingClientRect().top - topBefore);
+      if (ticked) window.scrollBy(0, ticked.getBoundingClientRect().top - topBefore);
       const after = statusOf(ev);
       if (before !== after) toast(after === "done" ? "모든 단계 완료! 🎉" : "진행 중으로 변경했어요");
       return;
@@ -1875,7 +2169,7 @@
       const next = plan.adopt || plan.push;
       if (!next) return "synced";
       if (next !== state) {
-        if (document.querySelector("dialog[open]")) {
+        if (isUserEditing()) {
           syncWaitsForDialog = true;
           return "syncing";
         }
@@ -1917,6 +2211,7 @@
   let syncTimer = null;
 
   function sync() {
+    if (holdSync) return syncRun || Promise.resolve();
     if (syncRun) {
       syncAgain = true;
       return syncRun;
@@ -1924,6 +2219,7 @@
     syncRun = (async () => {
       try {
         do {
+          if (holdSync) break;
           syncAgain = false;
           await syncOnce();
         } while (syncAgain);
@@ -1949,6 +2245,7 @@
   }
 
   function scheduleSync(delay) {
+    if (holdSync) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(autoSync, delay);
   }
@@ -2090,12 +2387,10 @@
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       const hadController = !!navigator.serviceWorker.controller;
-      let reloaded = false;
-      const isEditing = () => !!document.querySelector("dialog[open]") || /^(edit|new)$/.test(currentView().view || "");
       navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || reloaded || isEditing()) return;
-        reloaded = true;
-        window.location.reload();
+        if (!hadController) return;
+        swReload = true;
+        maybeReloadForUpdate();
       });
       navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
     });

@@ -42,7 +42,7 @@
     <nav class="tabs" id="tabs" role="tablist" aria-label="이벤트 선택"></nav>
   </header>
 
-  <main id="main" class="main" tabindex="-1" aria-live="polite"></main>
+  <main id="main" class="main" tabindex="-1"></main>
 
   <nav class="tabbar" id="tabbar" aria-label="메뉴">
     <button type="button" class="tabbar-btn" data-tab="events">
@@ -52,6 +52,7 @@
     <button type="button" class="tabbar-btn" data-tab="phone">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
       <span>핸드폰</span>
+      <span class="tab-badge" id="phoneBadge" hidden></span>
     </button>
     <button type="button" class="tabbar-btn" data-tab="monthly">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
@@ -165,7 +166,7 @@
   </dialog>
 
   <input type="file" id="importFile" accept="application/json,.json" hidden>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button type="button" class="toast-undo" id="toastUndo" hidden>실행 취소</button></div>
 
   <script src="./model.js" defer></script>
   <script src="./phone-defaults.js" defer></script>

@@ -37,6 +37,22 @@
     ev.manualStatus = status !== stepStatus(ev) ? status : null;
   }
 
+  /**
+   * Check or uncheck one step in place.
+   * Checking keeps a manual status that still disagrees with the steps, so a manually completed event
+   * stays completed while the remaining steps are checked. Unchecking clears that override, so the
+   * event follows the steps again. Unknown step ids are ignored.
+   */
+  function toggleStep(ev, stepId, done, now) {
+    if (!ev.steps.some((s) => s.id === stepId)) return ev;
+    const manual = done ? ev.manualStatus : null;
+    ev.steps = ev.steps.map((s) => (s.id === stepId ? Object.assign({}, s, { done: !!done, updatedAt: now }) : s));
+    ev.manualStatus = null;
+    if (manual) setManualStatus(ev, manual);
+    ev.updatedAt = now;
+    return ev;
+  }
+
   function normalizeTombstones(raw) {
     const tombstones = {};
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -389,6 +405,7 @@
     emptyState,
     statusOf,
     setManualStatus,
+    toggleStep,
     normalizeState,
     phoneKey,
     unionBy,
