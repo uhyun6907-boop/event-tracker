@@ -262,12 +262,12 @@
     if (name === "phone" && id === "new") return { tab: "phone", view: "new" };
     if (name === "phone" && id) return { tab: "phone", lineId: id, view: sub === "edit" ? "edit" : "detail" };
     if (name === "phone") return { tab: "phone" };
-    if (name === "monthly") return { tab: "monthly" };
+    if (name === "monthly" || name === "calendar") return { tab: name };
     return { tab: "events" };
   }
 
   function hashOf(r) {
-    if (r.tab === "monthly") return "#/monthly";
+    if (r.tab === "monthly" || r.tab === "calendar") return "#/" + r.tab;
     if (r.tab === "phone") {
       if (r.view === "new") return "#/phone/new";
       return r.lineId ? `#/phone/${enc(r.lineId)}${r.view === "edit" ? "/edit" : ""}` : "#/phone";
@@ -807,7 +807,7 @@
     const ep = Phone.eventPeriod(line, today());
     const periodHtml = ep
       ? `
-      <section class="pcard period ${ep.ended ? "ended" : ""}">
+      <section class="pcard period ${ep.ended ? "ended" : ""}" id="line-period">
         <h2>📅 이벤트 기간</h2>
         <div class="period-range">
           <div><span>개통일</span><b>${dot(ep.start)}</b></div>
@@ -1219,9 +1219,102 @@
       <p class="foot">헤더의 받음은 그 달에 받은 금액이에요. 초록 = 받음, 회색 = 아직, +는 불확실(합계에서 빠짐). 순수익 = 보상 − 비용.</p>`;
   }
 
-  const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상" };
-  const tabHome = { events: "#/events", phone: "#/phone", monthly: "#/monthly" };
-  const tabLast = { events: "#/events", phone: "#/phone", monthly: "#/monthly" };
+  let calMonth = null;
+  let calDay = null;
+
+  const KIND_LABEL = { event: "이벤트", phone: "핸드폰", portout: "번호이동" };
+  const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+  const weekdayOf = (ymd) => new Date(ymd + "T00:00:00Z").getUTCDay();
+
+  function moveCalendar(action) {
+    const now = today();
+    if (action === "today") {
+      calMonth = now.slice(0, 7);
+      calDay = now;
+    } else if (action === "prev" || action === "next") {
+      calMonth = Phone.addMonths(calMonth, action === "next" ? 1 : -1);
+      calDay = now.startsWith(calMonth) ? now : null;
+    } else {
+      calDay = calDay === action ? null : action;
+    }
+  }
+
+  function calendarEntryLink(e, withDate) {
+    const target =
+      e.kind === "event"
+        ? `href="${hashOf({ tab: "events", eventId: e.ref.eventId })}" data-reveal="step-${esc(e.ref.stepId)}"`
+        : e.kind === "phone"
+        ? `href="${hashOf({ tab: "phone", lineId: e.ref.lineId, view: "detail" })}" data-reveal="phone-item-${esc(e.ref.itemId)}" data-open-group="${esc(e.ref.lineId + ":" + e.ref.groupId)}"`
+        : `href="${hashOf({ tab: "phone", lineId: e.ref.lineId, view: "detail" })}" data-reveal="line-period"`;
+    const note = [e.label === KIND_LABEL[e.kind] ? "" : e.label, e.sub].filter(Boolean).map(esc).join(" · ");
+    return `
+      <li><a class="cal-entry${e.done ? " is-done" : ""}" ${target} data-go>
+        ${withDate ? `<span class="cal-entry-date">${Number(e.date.slice(8))}일</span>` : ""}
+        <span class="item-kind kind-${e.kind}">${KIND_LABEL[e.kind]}</span>
+        <span class="cal-entry-main"><span class="item-name">${esc(e.title)}</span>${note ? `<span class="cal-entry-note">${note}</span>` : ""}</span>
+        <span class="cal-status">${e.done ? "완료" : "예정"}</span>
+      </a></li>`;
+  }
+
+  function calendarDay(date, entries, now) {
+    const dots = entries
+      .slice(0, 3)
+      .map((e) => `<i class="cal-dot kind-${e.kind}${e.done ? " is-done" : ""}"></i>`)
+      .join("");
+    const more = entries.length > 3 ? `<small>+${entries.length - 3}</small>` : "";
+    const cls = [
+      "cal-day",
+      `wd-${weekdayOf(date)}`,
+      date === now ? "is-today" : "",
+      date === calDay ? "is-selected" : "",
+      entries.length && entries.every((e) => e.done) ? "is-done" : "",
+    ].filter(Boolean).join(" ");
+    const day = Number(date.slice(8));
+    const label = `${Number(date.slice(5, 7))}월 ${day}일${date === now ? ", 오늘" : ""}${entries.length ? `, 일정 ${entries.length}개` : ""}`;
+    return `<button type="button" class="${cls}" data-cal="${date}" data-focus="cal:${date}" aria-pressed="${date === calDay}" aria-label="${label}">
+      <span class="cal-num">${day}</span><span class="cal-dots" aria-hidden="true">${dots}${more}</span>
+    </button>`;
+  }
+
+  function renderCalendar() {
+    const now = today();
+    if (!calMonth) moveCalendar("today");
+    const entries = Phone.calendarEntries(state.events, phoneLines(), now).filter((e) => e.month === calMonth);
+    const dated = entries.filter((e) => e.date);
+    const onDay = (date) => dated.filter((e) => e.date === date);
+    const [y, m] = calMonth.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const dates = Array.from({ length: lastDay }, (_, i) => `${calMonth}-${String(i + 1).padStart(2, "0")}`);
+    const blanks = '<span class="cal-blank"></span>'.repeat(weekdayOf(dates[0]));
+    const list = (items, withDate) => `<ul class="month-list cal-list">${items.map((e) => calendarEntryLink(e, withDate)).join("")}</ul>`;
+    const selected = calDay && calDay.startsWith(calMonth) ? calDay : null;
+    const dayHtml = selected
+      ? `<p class="section-title">${m}월 ${Number(selected.slice(8))}일 (${WEEKDAYS[weekdayOf(selected)]})</p>
+         ${onDay(selected).length ? list(onDay(selected), false) : '<p class="pcard empty-note">이 날은 일정이 없어요</p>'}`
+      : `<p class="section-title">${m}월 일정 ${dated.length}개</p>
+         ${dated.length ? list(dated, true) : '<p class="pcard empty-note">이 달은 날짜가 정해진 일정이 없어요</p>'}`;
+    const monthOnly = entries.filter((e) => !e.date);
+    return `
+      <section class="pcard cal">
+        <div class="cal-head">
+          <button type="button" class="icon-btn cal-nav" data-cal="prev" data-focus="cal:prev" aria-label="이전 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <h2 class="cal-title" aria-live="polite">${y}년 ${m}월</h2>
+          <button type="button" class="icon-btn cal-nav" data-cal="next" data-focus="cal:next" aria-label="다음 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          <button type="button" class="btn btn-ghost btn-sm cal-today" data-cal="today" data-focus="cal:today">오늘</button>
+        </div>
+        <div class="cal-grid" role="group" aria-label="${y}년 ${m}월 달력">
+          ${WEEKDAYS.map((w, i) => `<span class="cal-wd wd-${i}" aria-hidden="true">${w}</span>`).join("")}
+          ${blanks}${dates.map((d) => calendarDay(d, onDay(d), now)).join("")}
+        </div>
+        <p class="cal-legend"><span><i class="cal-dot kind-event"></i>이벤트</span><span><i class="cal-dot kind-phone"></i>핸드폰</span><span><i class="cal-dot kind-portout"></i>번호이동</span><span><i class="cal-dot is-done"></i>완료</span></p>
+      </section>
+      ${dayHtml}
+      ${monthOnly.length ? `<p class="section-title">${m}월 중 · 날짜 미정</p>${list(monthOnly, false)}` : ""}`;
+  }
+
+  const TAB_TITLE = { events: "이벤트 트래커", phone: "핸드폰 리워드", monthly: "월별 보상", calendar: "달력" };
+  const tabHome = { events: "#/events", phone: "#/phone", monthly: "#/monthly", calendar: "#/calendar" };
+  const tabLast = { ...tabHome };
 
   function phoneDueCount() {
     const cur = today().slice(0, 7);
@@ -1349,6 +1442,7 @@
 
   function renderView(v) {
     if (v.tab === "monthly") return renderMonthly();
+    if (v.tab === "calendar") return renderCalendar();
     if (v.tab === "phone") {
       if (v.view === "detail") return renderLineDetail(findLine(v.lineId));
       if (v.view) return renderLineForm(v.view === "edit" ? findLine(v.lineId) : null);
@@ -1382,7 +1476,7 @@
     const parent = parentOf(currentView());
     if (!parent) return;
     const from = history.state ? hashOf(parseRoute(history.state.from || "")) : null;
-    const backHash = from === "#/monthly" ? from : hashOf(parent);
+    const backHash = from === tabHome.monthly || from === tabHome.calendar ? from : hashOf(parent);
     if (from === backHash) {
       history.back();
       return;
@@ -1829,6 +1923,13 @@
         if (hashOf(here) !== home) go(home, { replace: true });
         else window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       } else go(tabLast[tab] || homeOf(tab), { replace: true });
+      return;
+    }
+
+    const calBtn = e.target.closest("[data-cal]");
+    if (calBtn) {
+      moveCalendar(calBtn.dataset.cal);
+      render();
       return;
     }
 

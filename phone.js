@@ -428,6 +428,68 @@
       .sort((a, b) => (a.month == null) - (b.month == null) || String(a.month).localeCompare(String(b.month)));
   }
 
+  const ITEM_DATE = /(?<iso>\d{4}-\d{2}-\d{2})|(?<!\d)(?:(?<m>1[0-2]|[1-9])월\s*)?(?<d>[12]\d|3[01]|0?[1-9])일(?![가-힣\d])|(?<last>월\s*말|말일)/;
+
+  /** Day of a phone item from its `when` ("2027-01-23", "매월 23일", "12월 20일", "월 말"), else null. Names hold counters like "1/8", so they are not read. */
+  function itemDate(it) {
+    const m = String(it.when || "").match(ITEM_DATE);
+    if (!m) return null;
+    const g = m.groups;
+    if (g.iso) return g.iso;
+    if (!it.month) return null;
+    if (g.last) return monthEnd(it.month);
+    const ym = g.m ? `${it.month.slice(0, 4)}-${pad(g.m)}` : it.month;
+    const date = `${ym}-${pad(g.d)}`;
+    return date <= monthEnd(ym) ? date : null;
+  }
+
+  function phoneCalendar(lines) {
+    return lines.flatMap((line, index) => {
+      const lineLabel = `${index + 1}번 ${lineName(line)}`;
+      const items = activeItems(line).flatMap((it) => {
+        const date = itemDate(it);
+        const month = date ? date.slice(0, 7) : it.month;
+        if (!month) return [];
+        return [{
+          date,
+          month,
+          kind: "phone",
+          title: `${lineLabel} · ${it.name}`,
+          sub: it.amount ? Model.formatWon(it.amount) : "금액 미정",
+          done: !!it.received,
+          label: date ? "지급일" : `${Number(month.slice(5))}월 중`,
+          ref: { lineId: line.id, groupId: it.groupId, itemId: it.id },
+        }];
+      });
+      if (!line.eventEnd) return items;
+      return items.concat({
+        date: line.eventEnd,
+        month: line.eventEnd.slice(0, 7),
+        kind: "portout",
+        title: `번호이동 · ${lineLabel}`,
+        sub: line.eventEndNote || "",
+        done: false,
+        label: "번호이동",
+        ref: { lineId: line.id },
+      });
+    });
+  }
+
+  /**
+   * Everything with a date, for the 달력 tab: event steps (Model.eventCalendar), phone items (excluded groups skipped)
+   * and each line's 번호이동 day (`eventEnd`). Entry: { date: "YYYY-MM-DD" | null, month: "YYYY-MM", kind: "event" | "phone" | "portout",
+   * title, sub, done, label, range?, ref }; `date` is null when only the month is known ("M월 중").
+   * Sorted by date (month-only first in its month), then kind, keeping source order otherwise.
+   */
+  function calendarEntries(events, lines, today) {
+    const order = { portout: 0, event: 1, phone: 2 };
+    return Model.eventCalendar(events, today)
+      .concat(phoneCalendar(lines))
+      .map((e, i) => [e, i])
+      .sort(([a, i], [b, j]) => (a.date || a.month).localeCompare(b.date || b.month) || order[a.kind] - order[b.kind] || i - j)
+      .map(([e]) => e);
+  }
+
   const api = {
     VERSION,
     seoulToday,
@@ -454,6 +516,7 @@
     lineDateError,
     scheduleWindow,
     monthlyBoard,
+    calendarEntries,
   };
   if (inNode) module.exports = api;
   else root.PhoneModel = api;

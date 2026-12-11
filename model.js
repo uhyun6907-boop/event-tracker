@@ -365,6 +365,12 @@
     return fromIndex + ((month - 1 - (fromIndex % 12) + 12) % 12);
   }
 
+  function eventAnchor(ev, today) {
+    const base = monthIndex(today.year, today.month) - ANCHOR_MONTHS_BACK;
+    const first = firstMonthOf(ev);
+    return first ? firstIndexFrom(base, first) : base;
+  }
+
   /**
    * Won rewards per payout month: [{ year, month, expected, received, sources: [{ name, expected, received, entries: [{ eventId, stepId, title, expected, received }] }] }],
    * sorted, undated ({ year: null, month: null }) last.
@@ -386,8 +392,7 @@
       totals.set(key, t);
     };
     events.forEach((ev) => {
-      const first = firstMonthOf(ev);
-      const anchor = first && firstIndexFrom(monthIndex(today.year, today.month) - ANCHOR_MONTHS_BACK, first);
+      const anchor = eventAnchor(ev, today);
       ev.steps.forEach((s) => {
         const won = parseWon(s.reward);
         if (won == null) return;
@@ -398,6 +403,115 @@
     return Array.from(totals, ([index, t]) =>
       Object.assign(index == null ? { year: null, month: null } : { year: Math.floor(index / 12), month: (index % 12) + 1 }, t)
     ).sort((a, b) => (a.year == null) - (b.year == null) || monthIndex(a.year, a.month) - monthIndex(b.year, b.month));
+  }
+
+  const MD = (n) => `(?<!\\d)(?<${n}m>1[0-2]|0?[1-9])\\/(?<${n}d>[12]\\d|3[01]|0?[1-9])(?!\\d)`;
+  const DATE_MARK = new RegExp(
+    "(?:" +
+      [
+        "(?<!\\d)(?<isoY>\\d{4})[-.]\\s?(?<isoM>\\d{1,2})[-.]\\s?(?<isoD>\\d{1,2})(?!\\d)",
+        `${MD("s")}(?:\\s*~\\s*(?:${MD("e")}|(?<lastDay>말일)))?`,
+        "(?<!\\d)(?<monthOnly>1[0-2]|[1-9])월\\s*(?<monthWord>중|까지)",
+      ].join("|") +
+      ")(?<until>\\s*까지)?",
+    "g"
+  );
+  const PAYOUT_WORDS = /지급|쿠폰함|결제일|차감|입금|수령/;
+
+  /**
+   * Dates written in a step's text, in reading order, without years:
+   * { kind: "date" | "deadline" | "range" | "month" | "monthEnd", month, day, year?, end?: { month, day } }.
+   * `day` is a number, or "last" for 말일 / "M월까지". `year` only for YYYY-MM-DD and YYYY.MM.DD.
+   */
+  function dateMarks(text) {
+    return Array.from(String(text || "").matchAll(DATE_MARK), (m) => {
+      const g = m.groups;
+      const until = !!g.until;
+      if (g.isoY) return { kind: until ? "deadline" : "date", year: Number(g.isoY), month: Number(g.isoM), day: Number(g.isoD) };
+      if (g.monthOnly) return g.monthWord === "중" ? { kind: "month", month: Number(g.monthOnly), day: null } : { kind: "monthEnd", month: Number(g.monthOnly), day: "last" };
+      const start = { month: Number(g.sm), day: Number(g.sd) };
+      if (g.em) return Object.assign({ kind: "range", end: { month: Number(g.em), day: Number(g.ed) } }, start);
+      if (g.lastDay) return Object.assign({ kind: "range", end: { month: start.month, day: "last" } }, start);
+      return Object.assign({ kind: until ? "deadline" : "date" }, start);
+    });
+  }
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const ymOf = (index) => `${Math.floor(index / 12)}-${pad2((index % 12) + 1)}`;
+  const daysIn = (index) => new Date(Date.UTC(Math.floor(index / 12), (index % 12) + 1, 0)).getUTCDate();
+
+  function ymdOf(index, day) {
+    const d = day === "last" ? daysIn(index) : day;
+    return d >= 1 && d <= daysIn(index) ? `${ymOf(index)}-${pad2(d)}` : null;
+  }
+
+  const shortDate = (ymd) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8))}`;
+
+  /**
+   * Year for each mark of one text. The last mark falls within the 12 months from `anchor`;
+   * earlier marks fall on or before the mark after them, as one text reads in date order ("11/30까지 사용 · 12/10 지급").
+   */
+  function markIndexes(marks, anchor) {
+    const indexes = [];
+    let next = null;
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const m = marks[i];
+      const index = m.year ? monthIndex(m.year, m.month) : next == null ? firstIndexFrom(anchor, m.month) : next - (((next % 12) + 1 - m.month + 12) % 12);
+      indexes[i] = index;
+      next = index;
+    }
+    return indexes;
+  }
+
+  function markEntries(mark, index, text) {
+    const month = ymOf(index);
+    if (mark.kind === "month") return [{ date: null, month, label: `${mark.month}월 중` }];
+    if (mark.kind === "range") {
+      const endIndex = firstIndexFrom(index, mark.end.month);
+      const start = ymdOf(index, mark.day);
+      const end = ymdOf(endIndex, mark.end.day);
+      if (!start || !end) return [];
+      const range = { start, end };
+      const label = `기간 ${shortDate(start)}~${shortDate(end)}`;
+      return [
+        { date: start, month, label, range },
+        { date: end, month: ymOf(endIndex), label: "마감", range },
+      ];
+    }
+    const date = ymdOf(index, mark.day);
+    if (!date) return [];
+    const label = mark.kind === "date" ? (PAYOUT_WORDS.test(text) ? "지급일" : "") : "마감";
+    return [{ date, month, label }];
+  }
+
+  /**
+   * Calendar entries for event steps, sorted by step order:
+   * { date: "YYYY-MM-DD" | null, month: "YYYY-MM", kind: "event", title, sub, done, label, range?, ref: { eventId, stepId } }.
+   * Dates come from the step's timing, else its title, else its memo. `date` is null for "M월 중" (label "M월 중").
+   * Years follow monthlyRewards: the event's first M/D anchors it, see markIndexes for the rest.
+   * `today` is "YYYY-MM-DD".
+   */
+  function eventCalendar(events, today) {
+    const [year, month] = today.split("-").map(Number);
+    return events.flatMap((ev) => {
+      const anchor = eventAnchor(ev, { year, month });
+      return ev.steps.flatMap((step) => {
+        const text = [step.timing, step.title, step.memo].find((t) => dateMarks(t).length) || "";
+        const marks = dateMarks(text);
+        const indexes = markIndexes(marks, anchor);
+        return marks.flatMap((mark, i) =>
+          markEntries(mark, indexes[i], text).map((e) =>
+            Object.assign(e, {
+              kind: "event",
+              title: `${ev.name} · ${step.title}`,
+              sub: step.reward,
+              done: step.done,
+              ref: { eventId: ev.id, stepId: step.id },
+            })
+          )
+        );
+      });
+    });
   }
 
   const api = {
@@ -414,6 +528,8 @@
     parseWon,
     formatWon,
     monthlyRewards,
+    dateMarks,
+    eventCalendar,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.TrackerModel = api;
